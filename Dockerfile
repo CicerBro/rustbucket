@@ -29,6 +29,7 @@ RUN cp /etc/ssl/certs/ca-certificates.crt . \
     && RUSTBUCKET_CONTAINER_ASSETS="$PWD/container-assets.zip" ./scripts/build-release.sh --features container
 
 FROM scratch
+LABEL org.opencontainers.image.source="https://github.com/CicerBro/rustbucket"
 COPY --chown=10001:10001 --from=backend /opt/rustbucket-build/target/release/rustbucket /app/rustbucket
 USER 10001:10001
 WORKDIR /app/storage/app
