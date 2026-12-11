@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -15,9 +15,12 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { Textarea } from '@/components/ui/textarea';
 import { ApiError, requestJson } from '@/lib/api';
+import { cn } from '@/lib/utils';
 import { collections, type Collection, type Language, type LibraryItem, type SnippetDetail } from './items';
+
+const SnippetCodeEditor = lazy(() => import('./snippet-code-editor'));
+const snippetContentId = 'library-snippet-content';
 
 type EditorProps = {
     collection: Collection;
@@ -30,10 +33,12 @@ export function ItemEditor({ collection, item, close, onSaved }: EditorProps) {
     const [loading, setLoading] = useState<{ languages: Language[]; snippet: SnippetDetail | null; error?: string }>();
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<unknown>(null);
+    const [contentRequired, setContentRequired] = useState(false);
     const [isPublic, setIsPublic] = useState(item && 'is_public' in item ? item.is_public : false);
     const [language, setLanguage] = useState(item && 'language' in item ? item.language : 'text');
     const itemId = item?.id;
     const { singular } = collections[collection];
+    const clearContentRequired = useCallback(() => setContentRequired(false), []);
 
     useEffect(() => {
         if (collection !== 'snippets') return;
@@ -75,6 +80,12 @@ export function ItemEditor({ collection, item, close, onSaved }: EditorProps) {
             body = { name: text('name'), is_public: isPublic };
         } else if (collection === 'snippets') {
             const content = text('content');
+            if (!content) {
+                setContentRequired(true);
+                document.getElementById(snippetContentId)?.focus();
+                return;
+            }
+
             body = {
                 title: text('title'),
                 language,
@@ -113,7 +124,13 @@ export function ItemEditor({ collection, item, close, onSaved }: EditorProps) {
                 if (!open && !saving) close();
             }}
         >
-            <DialogContent className="max-h-[90dvh] overflow-y-auto" showCloseButton={!saving}>
+            <DialogContent
+                className={cn(
+                    'max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain',
+                    collection === 'snippets' && 'w-[calc(100%-2rem)] sm:max-w-4xl xl:max-w-6xl',
+                )}
+                showCloseButton={!saving}
+            >
                 <DialogHeader>
                     <DialogTitle>{item ? `Edit ${singular}` : `New ${singular}`}</DialogTitle>
                     <DialogDescription>
@@ -206,25 +223,15 @@ export function ItemEditor({ collection, item, close, onSaved }: EditorProps) {
                                             </FieldError>
                                         )}
                                     </Field>
-                                    <Field data-invalid={Boolean(fieldError('content'))}>
-                                        <FieldLabel htmlFor="library-snippet-content">Source code</FieldLabel>
-                                        <Textarea
-                                            id="library-snippet-content"
-                                            name="content"
-                                            rows={8}
-                                            defaultValue={loading?.snippet?.content}
-                                            maxLength={65536}
-                                            spellCheck={false}
-                                            required
-                                            aria-invalid={Boolean(fieldError('content'))}
-                                            aria-describedby={
-                                                fieldError('content') ? 'library-content-error' : undefined
-                                            }
+                                    <Suspense fallback={<Spinner />}>
+                                        <SnippetCodeEditor
+                                            id={snippetContentId}
+                                            defaultValue={loading?.snippet?.content ?? ''}
+                                            language={loading?.languages.find((option) => option.token === language)}
+                                            error={contentRequired ? 'Enter source code.' : fieldError('content')}
+                                            onChange={clearContentRequired}
                                         />
-                                        {fieldError('content') && (
-                                            <FieldError id="library-content-error">{fieldError('content')}</FieldError>
-                                        )}
-                                    </Field>
+                                    </Suspense>
                                 </>
                             )}
                             {collection === 'short-links' && (

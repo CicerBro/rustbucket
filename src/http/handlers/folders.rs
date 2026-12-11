@@ -23,8 +23,15 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     Ok(Json(folders))
 }
 
-pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<FolderName>) -> laravel::Result<Created<Folder>> {
-    let folder = create!(Folder { user_id: user.id, ..input }).await?;
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<FolderName>,
+) -> laravel::Result<Created<Folder>> {
+    let folder = create!(Folder {
+        user_id: user.id,
+        ..input
+    })
+    .await?;
 
     Ok(Created(folder))
 }

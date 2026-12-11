@@ -1,7 +1,8 @@
-use app::models::User;
-use laravel::hash;
-use laravel::model::update;
+use app::models::{Snippet, StoredFile, User};
+use laravel::http::client::Attachment;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::{hash, storage};
 
 #[laravel::test]
 async fn user_administration_requires_an_administrator_session(app: Application) -> laravel::Result<()> {
@@ -11,7 +12,11 @@ async fn user_administration_requires_an_administrator_session(app: Application)
         .header("Accept", "application/json")
         .await
         .assert_unauthorized();
-    app.post("/admin/users").acting_as(&user).json(json!({})).await.assert_forbidden();
+    app.post("/admin/users")
+        .acting_as(&user)
+        .json(json!({}))
+        .await
+        .assert_forbidden();
     app.get(format!("/admin/users/{}", user.id))
         .acting_as(&user)
         .header("Accept", "application/json")
@@ -104,6 +109,118 @@ async fn administrator_receives_validation_errors_for_invalid_account_details(ap
         .await
         .assert_unprocessable()
         .assert_invalid(&["email", "password", "quota_bytes"]);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn administrator_can_delete_a_regular_account_and_its_database_resources(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut admin = User::factory().create().await?;
+    update!(admin { is_admin: true }).await?;
+    let mut other_admin = User::factory().create().await?;
+    update!(other_admin { is_admin: true }).await?;
+    let user = User::factory().create().await?;
+    let snippet = create!(Snippet {
+        user_id: user.id,
+        identifier: "delete-with-user",
+        title: "Example",
+        content: "sample",
+    })
+    .await?;
+    let uri = format!("/admin/users/{}", user.id);
+
+    app.delete(&uri)
+        .header("Accept", "application/json")
+        .await
+        .assert_unauthorized();
+    app.delete(&uri).acting_as(&user).await.assert_forbidden();
+    for protected in [&admin, &other_admin] {
+        app.delete(format!("/admin/users/{}", protected.id))
+            .acting_as(&admin)
+            .await
+            .assert_forbidden();
+    }
+    app.delete(&uri).acting_as(&admin).await.assert_no_content();
+    app.delete(&uri).acting_as(&admin).await.assert_not_found();
+    assert!(Snippet::find(snippet.id).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_an_account_removes_vault_files_and_pending_uploads(app: Application) -> laravel::Result<()> {
+    let vault = storage::fake("vault")?;
+    let staging = storage::fake("staging")?;
+    let mut admin = User::factory().create().await?;
+    update!(admin { is_admin: true }).await?;
+    let owner = User::factory().create().await?;
+    let uri = format!("/admin/users/{}", owner.id);
+    let stored = app
+        .post("/api/files")
+        .acting_as(&owner)
+        .attach("file", Attachment::from_data(b"saved file".to_vec(), "saved.txt"))
+        .await;
+    stored.assert_created();
+    let file = StoredFile::find_or_fail(stored.json()["id"].as_u64().unwrap()).await?;
+    let path = format!("files/{}", file.storage_key);
+    assert!(vault.exists(&path).await?);
+
+    let started = app
+        .post("/api/uploads")
+        .acting_as(&owner)
+        .json(json!({ "name": "pending.txt", "size": 6 }))
+        .await;
+    started.assert_created();
+    let upload = started.json()["id"].as_str().unwrap().to_owned();
+    let directory = format!("uploads/{upload}");
+    app.put(format!("/api/uploads/{upload}/chunks/0"))
+        .acting_as(&owner)
+        .attach("file", Attachment::from_data(b"staged".to_vec(), "part"))
+        .await
+        .assert_no_content();
+    assert!(staging.directory_exists(&directory).await?);
+
+    app.delete(&uri).acting_as(&admin).await.assert_no_content();
+
+    vault.assert_missing(&path).await;
+    assert!(!staging.directory_exists(&directory).await?);
+    app.assert_database_count("stored_files", 0).await;
+    app.assert_database_count("upload_sessions", 0).await;
+    app.assert_database_count("upload_chunks", 0).await;
+    assert!(User::find(owner.id).await?.is_none());
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_interrupted_account_deletion_blocks_new_uploads_and_can_be_retried(
+    app: Application,
+) -> laravel::Result<()> {
+    let _vault = storage::fake("vault")?;
+    let mut admin = User::factory().create().await?;
+    update!(admin { is_admin: true }).await?;
+    let mut owner = User::factory().create().await?;
+    update!(owner { is_deleting: true }).await?;
+
+    app.post("/api/files")
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .attach("file", Attachment::from_data(b"new file".to_vec(), "new.txt"))
+        .await
+        .assert_status(409);
+    app.post("/api/uploads")
+        .acting_as(&owner)
+        .json(json!({ "name": "pending.txt", "size": 6 }))
+        .await
+        .assert_status(409);
+
+    app.delete(format!("/admin/users/{}", owner.id))
+        .acting_as(&admin)
+        .await
+        .assert_no_content();
+    assert!(User::find(owner.id).await?.is_none());
 
     Ok(())
 }

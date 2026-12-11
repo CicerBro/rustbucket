@@ -2,6 +2,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use laravel::cache::{self, Lock};
+use laravel::db;
 use laravel::http::UploadedFile;
 use laravel::model::{create, update};
 use laravel::prelude::*;
@@ -25,6 +26,7 @@ pub struct UploadStatus {
     name: String,
     size: u64,
     is_public: bool,
+    folder_id: Option<u64>,
     chunk_size: u64,
     chunk_count: u64,
     received_chunks: Vec<u64>,
@@ -32,36 +34,52 @@ pub struct UploadStatus {
     completed: bool,
 }
 
-pub async fn start(user: &User, name: &str, size: u64, is_public: bool) -> laravel::Result<UploadStatus> {
+pub async fn start(
+    user: &User,
+    name: &str,
+    size: u64,
+    is_public: bool,
+    folder_id: Option<u64>,
+) -> laravel::Result<UploadStatus> {
     files::validate_upload_name(name)?;
     files::validate_upload_size(size)?;
-    files::check_quota(user, size).await?;
 
     let lock = upload_lock(&format!("owner:{}", user.id))?;
     let session = lock
         .block(2.seconds())
         .get(async || {
-            let active = UploadSession::query()
-                .filter(UploadSession::user_id.eq(user.id))
-                .filter(UploadSession::expires_at.gt(Timestamp::from(laravel::now())))
-                .filter(UploadSession::completed_at.is_null())
-                .count()
-                .await?;
+            db::transaction_with_attempts(5, async |_| {
+                let owner = User::query()
+                    .filter(User::id.eq(user.id))
+                    .lock_for_update()
+                    .first_or_fail()
+                    .await?;
+                files::check_quota(&owner, size).await?;
+                files::upload_folder(&owner, folder_id).await?;
+                let active = UploadSession::query()
+                    .filter(UploadSession::user_id.eq(user.id))
+                    .filter(UploadSession::expires_at.gt(Timestamp::from(laravel::now())))
+                    .filter(UploadSession::completed_at.is_null())
+                    .count()
+                    .await?;
 
-            if active >= MAX_ACTIVE_UPLOADS {
-                return Err(laravel::abort_with(
-                    429,
-                    "Finish or cancel an existing upload before starting another.",
-                ));
-            }
+                if active >= MAX_ACTIVE_UPLOADS {
+                    return Err(laravel::abort_with(
+                        429,
+                        "Finish or cancel an existing upload before starting another.",
+                    ));
+                }
 
-            create!(UploadSession {
-                user_id: user.id,
-                identifier: files::new_identifier(),
-                name,
-                size,
-                is_public,
-                expires_at: laravel::now().plus(24.hours()),
+                create!(UploadSession {
+                    user_id: user.id,
+                    folder_id,
+                    identifier: files::new_identifier(),
+                    name,
+                    size,
+                    is_public,
+                    expires_at: laravel::now().plus(24.hours()),
+                })
+                .await
             })
             .await
         })
@@ -72,7 +90,11 @@ pub async fn start(user: &User, name: &str, size: u64, is_public: bool) -> larav
 
 pub async fn status(user: &User, identifier: &str) -> laravel::Result<UploadStatus> {
     let session = active_upload(user, identifier).await?;
-    let received_chunks = chunks(&session).await?.into_iter().map(|chunk| chunk.chunk_index).collect();
+    let received_chunks = chunks(&session)
+        .await?
+        .into_iter()
+        .map(|chunk| chunk.chunk_index)
+        .collect();
 
     Ok(upload_status(session, received_chunks))
 }
@@ -103,7 +125,10 @@ pub async fn put_chunk(user: &User, identifier: &str, index: u64, file: Uploaded
         if let Some(chunk) = &existing
             && chunk.digest != digest
         {
-            return Err(laravel::abort_with(409, "Different content already exists at this index."));
+            return Err(laravel::abort_with(
+                409,
+                "Different content already exists at this index.",
+            ));
         }
 
         // A cancelled disk write can still publish its chunk. The digest keeps accepted bytes immutable.
@@ -216,10 +241,39 @@ pub async fn prune() -> laravel::Result<()> {
     Ok(())
 }
 
+pub(crate) async fn discard_for_user(id: u64) -> laravel::Result<()> {
+    loop {
+        let batch = UploadSession::query()
+            .filter(UploadSession::user_id.eq(id))
+            .order_by(UploadSession::id.asc())
+            .limit(100)
+            .get()
+            .await?;
+        if batch.is_empty() {
+            return Ok(());
+        }
+
+        for session in batch {
+            upload_lock(&session.identifier)?
+                .block(2.seconds())
+                .get(async || {
+                    if let Some(session) = UploadSession::find(session.id).await? {
+                        discard(session).await?;
+                    }
+                    Ok(())
+                })
+                .await?;
+        }
+    }
+}
+
 async fn assemble(user: &User, session: &UploadSession) -> laravel::Result<StoredFile> {
     let received = chunks(session).await?;
     if received.len() as u64 != chunk_count(session.size) {
-        return Err(laravel::abort_with(409, "Upload the missing chunks before completing the upload."));
+        return Err(laravel::abort_with(
+            409,
+            "Upload the missing chunks before completing the upload.",
+        ));
     }
 
     let disk = storage::disk(STAGING_DISK)?;
@@ -247,6 +301,7 @@ async fn assemble(user: &User, session: &UploadSession) -> laravel::Result<Store
             mime_type: session.mime_type.as_deref(),
             size,
             is_public: session.is_public,
+            folder_id: session.folder_id,
             identifier: session.identifier.clone(),
         },
         source,
@@ -328,6 +383,7 @@ fn upload_status(session: UploadSession, received_chunks: Vec<u64>) -> UploadSta
         name: session.name,
         size: session.size,
         is_public: session.is_public,
+        folder_id: session.folder_id,
         chunk_size: CHUNK_SIZE,
         chunk_count: chunk_count(session.size),
         received_chunks,

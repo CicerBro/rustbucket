@@ -1,7 +1,7 @@
 use laravel::console::{Console, command};
-use laravel::hash::Password;
 use laravel::model::create;
 use laravel::validation::{DatabaseRules, Rule, Rules};
+use laravel::{db, hash};
 use serde_json::{Map, Value};
 
 use crate::models::User;
@@ -9,7 +9,7 @@ use crate::models::User;
 /// Create a Rustbucket account using an interactive password prompt.
 #[command("app:user:create")]
 pub async fn create_user(
-    /// Grant access to user administration.
+    /// Grant admin access to a later account. The first account is always an administrator.
     #[arg(long)]
     admin: bool,
     console: &mut Console,
@@ -23,7 +23,12 @@ pub async fn create_user(
         .field("name", [Rule::required(), Rule::max_length(255)])
         .field(
             "email",
-            (Rule::required(), Rule::email(), Rule::max_length(254), Rule::unique(User::email)),
+            (
+                Rule::required(),
+                Rule::email(),
+                Rule::max_length(254),
+                Rule::unique(User::email),
+            ),
         )
         .validate(&Map::from_iter([
             ("name".to_owned(), Value::from(name)),
@@ -46,14 +51,23 @@ pub async fn create_user(
         return Err(laravel::abort_with(422, "Passwords do not match."));
     }
 
-    create!(User {
-        name,
-        email,
-        password: Password::from(password),
-        is_admin: admin,
+    let password = hash::make(password).await?;
+    let user = db::transaction_with_attempts(5, async |_| {
+        let is_admin = admin || !User::query().exists().await?;
+        create!(User {
+            name,
+            email: &email,
+            password: password.clone(),
+            is_admin
+        })
+        .await
     })
     .await?;
 
-    console.success("User created.");
+    if user.is_admin {
+        console.success("Administrator created.");
+    } else {
+        console.success("User created.");
+    }
     Ok(())
 }

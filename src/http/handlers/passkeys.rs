@@ -58,8 +58,11 @@ pub async fn store(
     password_confirmations::require(&session, &user)?;
     let party = relying_party()?;
     let state: PasskeyRegistration = Ceremony::Registration.take(&session, Some(user.id)).await?;
-    let credential = serde_json::from_value::<RegisterPublicKeyCredential>(input.credential).map_err(registration_error)?;
-    let passkey = party.finish_passkey_registration(&credential, &state).map_err(registration_error)?;
+    let credential =
+        serde_json::from_value::<RegisterPublicKeyCredential>(input.credential).map_err(registration_error)?;
+    let passkey = party
+        .finish_passkey_registration(&credential, &state)
+        .map_err(registration_error)?;
     let result = create!(Passkey {
         user_id: user.id,
         name: input.name,
@@ -76,7 +79,11 @@ pub async fn store(
     }
 }
 
-pub async fn destroy(Authenticated(user): Authenticated<User>, session: Session, Params(id): Params<u64>) -> laravel::Result<NoContent> {
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    session: Session,
+    Params(id): Params<u64>,
+) -> laravel::Result<NoContent> {
     password_confirmations::require(&session, &user)?;
     let deleted = Passkey::query()
         .filter(Passkey::id.eq(id) & Passkey::user_id.eq(user.id))

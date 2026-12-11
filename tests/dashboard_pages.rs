@@ -1,16 +1,30 @@
 use app::models::{ShortLink, Snippet, StoredFile, User};
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 
 #[laravel::test]
 async fn protected_pages_redirect_guests_and_separate_user_and_admin_access(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let login_url = laravel::url::to("/login");
 
-    for path in ["/dashboard", "/dashboard/library", "/settings", "/admin", "/admin/settings"] {
+    for path in [
+        "/dashboard",
+        "/dashboard/library",
+        "/dashboard/files",
+        "/dashboard/gallery",
+        "/dashboard/folders",
+        "/dashboard/snippets",
+        "/dashboard/short-links",
+        "/settings",
+        "/admin",
+        "/admin/settings",
+        "/admin/users",
+        "/admin/quarantine",
+    ] {
         app.get(path).await.assert_redirect_to(&login_url);
     }
-    for path in ["/admin", "/admin/settings"] {
+    for path in ["/admin", "/admin/settings", "/admin/users", "/admin/quarantine"] {
         app.get(path).acting_as(&user).await.assert_forbidden();
     }
 
@@ -28,6 +42,64 @@ async fn protected_pages_redirect_guests_and_separate_user_and_admin_access(app:
             "auth.user",
             json!({ "id": user.id, "name": user.name, "email": user.email, "is_admin": false }),
         );
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn overview_shows_only_the_ten_newest_available_files_owned_by_the_user(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let mut ids = Vec::new();
+    for number in 0..13 {
+        let file = create!(StoredFile {
+            user_id: if number == 12 { other.id } else { user.id },
+            identifier: format!("recent-{number}"),
+            storage_key: format!("recent-key-{number}"),
+            name: format!("file-{number}.txt"),
+            mime_type: "text/plain",
+            size: 12_u64,
+            is_public: false,
+            is_deleting: number == 11,
+        })
+        .await?;
+        if (1..=10).contains(&number) {
+            ids.push(file.id);
+        }
+    }
+
+    ids.reverse();
+    app.get("/dashboard")
+        .acting_as(&user)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .has_count("recent_files", 10)
+        .satisfies("recent_files", |files: Vec<serde_json::Value>| {
+            files.iter().filter_map(|file| file["id"].as_u64()).eq(ids)
+        });
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn each_collection_has_a_workspace_page_and_legacy_links_still_resolve(app: Application) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+
+    for collection in ["files", "snippets", "short-links"] {
+        app.get(format!("/dashboard/{collection}"))
+            .acting_as(&user)
+            .await
+            .assert_ok()
+            .assert_inertia()
+            .component("Library")
+            .equals("collection", collection);
+    }
+
+    app.get("/dashboard/library?tab=snippets")
+        .acting_as(&user)
+        .await
+        .assert_redirect_to(laravel::url::to("/dashboard/snippets"));
 
     Ok(())
 }
@@ -91,7 +163,10 @@ async fn dashboards_report_personal_and_instance_totals(app: Application) -> lar
         .assert_ok()
         .assert_inertia()
         .component("Dashboard")
-        .equals("stats", json!({ "storage_bytes": 24, "files": 1, "snippets": 1, "short_links": 0 }))
+        .equals(
+            "stats",
+            json!({ "storage_bytes": 24, "files": 1, "snippets": 1, "short_links": 0 }),
+        )
         .equals("quota_bytes", 2048);
     app.get("/admin")
         .acting_as(&admin)
@@ -99,6 +174,7 @@ async fn dashboards_report_personal_and_instance_totals(app: Application) -> lar
         .assert_ok()
         .assert_inertia()
         .component("Admin/Overview")
+        .has_count("recent_sign_ins", 0)
         .equals(
             "stats",
             json!({
@@ -113,6 +189,49 @@ async fn dashboards_report_personal_and_instance_totals(app: Application) -> lar
         .component("Admin/Settings")
         .equals("storage_driver", "local")
         .equals("database_driver", "sqlite");
+    app.get("/admin/users")
+        .acting_as(&admin)
+        .header("Accept", "text/html")
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Admin/Users");
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn admin_overview_lists_the_ten_most_recent_users_to_sign_in(app: Application) -> laravel::Result<()> {
+    let mut admin = User::factory().create().await?;
+    update!(admin { is_admin: true }).await?;
+    let mut signed_in_ids = Vec::new();
+    for _ in 0..12 {
+        let mut user = User::factory().create().await?;
+        update!(user {
+            last_signed_in_at: Some(Timestamp::from(laravel::now()))
+        })
+        .await?;
+        signed_in_ids.push(user.id);
+        app.travel(1.seconds());
+    }
+
+    let oldest_user = User::find_or_fail(signed_in_ids[0]).await?;
+    app.post("/login")
+        .json(json!({ "email": oldest_user.email, "password": "password" }))
+        .await
+        .assert_ok();
+
+    let expected_ids = std::iter::once(oldest_user.id).chain(signed_in_ids.into_iter().skip(1).rev().take(9));
+    app.get("/admin")
+        .acting_as(&admin)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .component("Admin/Overview")
+        .has_count("recent_sign_ins", 10)
+        .satisfies("recent_sign_ins", |users: Vec<serde_json::Value>| {
+            users.iter().filter_map(|user| user["id"].as_u64()).eq(expected_ids)
+        });
 
     Ok(())
 }

@@ -1,7 +1,9 @@
 mod api_key;
 mod folder;
+mod instance_setting;
 mod passkey;
 mod passkey_challenge;
+mod quarantined_upload;
 mod short_link;
 mod snippet;
 mod stored_file;
@@ -11,8 +13,10 @@ mod user;
 
 pub use api_key::ApiKey;
 pub use folder::Folder;
+pub use instance_setting::{BrandImage, InstanceSetting, InstanceSettings};
 pub use passkey::Passkey;
 pub use passkey_challenge::PasskeyChallenge;
+pub use quarantined_upload::QuarantinedUpload;
 pub use short_link::{ShortLink, ShortLinkPolicy};
 pub use snippet::Snippet;
 pub use stored_file::{StoredFile, StoredFilePolicy};

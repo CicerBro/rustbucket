@@ -2,15 +2,31 @@ use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use serde::Serialize;
 
-use crate::config::vault::Vault;
-use crate::models::{ShortLink, Snippet, StoredFile, User};
+use crate::actions::files::FileResource;
+use crate::models::{InstanceSettings, ShortLink, Snippet, StoredFile, User};
 
 #[laravel::auth::page(home)]
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let stats = LibraryStats::load(Some(user.id)).await?;
-    let quota_bytes = user.quota_bytes.or(laravel::config().section::<Vault>().default_quota_bytes);
+    let quota_bytes = match user.quota_bytes {
+        Some(quota) => Some(quota),
+        None => InstanceSettings::default_quota_bytes().await?,
+    };
+    let recent_files: Vec<_> = StoredFile::query()
+        .filter(StoredFile::user_id.eq(user.id) & StoredFile::is_deleting.eq(false))
+        .order_by(StoredFile::created_at.desc())
+        .order_by(StoredFile::id.desc())
+        .limit(10)
+        .get()
+        .await?
+        .into_iter()
+        .map(FileResource::from)
+        .collect();
 
-    Ok(inertia::render("Dashboard", props! { stats, quota_bytes }))
+    Ok(inertia::render(
+        "Dashboard",
+        props! { stats, quota_bytes, recent_files },
+    ))
 }
 
 #[derive(Serialize)]

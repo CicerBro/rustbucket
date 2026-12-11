@@ -2,12 +2,14 @@ import { ArrowUpRight, Check, CloudUpload, Copy, File, RotateCcw } from 'lucide-
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ButtonLink } from '@/components/button-link';
+import { FolderSelect, useFolders } from '@/components/library/folder-select';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Spinner } from '@/components/ui/spinner';
 import { ApiError, requestJson } from '@/lib/api';
 import { formatBytes } from '@/lib/format-bytes';
+import { notifyCopied } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 const multipartLimit = 63 * 1024 * 1024;
@@ -27,13 +29,14 @@ interface UploadSession {
 type UploadState =
     | { status: 'queued' }
     | { status: 'uploading'; progress?: number }
-    | { status: 'complete'; file: StoredFile }
-    | { status: 'failed'; message: string };
+    | { status: 'complete'; file: StoredFile | null }
+    | { status: 'failed'; message: string; retryable?: false };
 
 interface Upload {
     id: number;
     source: File;
     share: boolean;
+    folderId: number | null;
     session?: string;
     state: UploadState;
 }
@@ -44,19 +47,32 @@ function formWithFile(file: Blob, name: string) {
     return form;
 }
 
-async function uploadFile(upload: Upload, progress: (value: number) => void): Promise<StoredFile> {
-    const { source, share } = upload;
+async function uploadFile(
+    upload: Upload,
+    guest: boolean,
+    progress: (value: number) => void,
+): Promise<StoredFile | null> {
+    const { source, share, folderId } = upload;
+
+    if (guest) {
+        await requestJson('/uploads/guest', {
+            method: 'POST',
+            body: formWithFile(source, source.name),
+        });
+        return null;
+    }
 
     if (source.size <= multipartLimit) {
         const form = formWithFile(source, source.name);
         form.set('is_public', share ? '1' : '0');
+        if (folderId !== null) form.set('folder_id', String(folderId));
         return requestJson<StoredFile>('/library/files', { method: 'POST', body: form });
     }
 
     async function startSession() {
         const session = await requestJson<UploadSession>('/library/uploads', {
             method: 'POST',
-            body: { name: source.name, size: source.size, is_public: share },
+            body: { name: source.name, size: source.size, is_public: share, folder_id: folderId },
         });
         upload.session = session.id;
         return session;
@@ -90,7 +106,21 @@ async function uploadFile(upload: Upload, progress: (value: number) => void): Pr
     return requestJson<StoredFile>(`/library/uploads/${session.id}/completion`, { method: 'POST' });
 }
 
-export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
+export function UploadBox({
+    maxFileBytes,
+    onUploaded,
+    showFilesLink = true,
+    guest = false,
+    allowFolderSelection = false,
+    initialFolderId,
+}: {
+    maxFileBytes: number;
+    onUploaded?: () => void;
+    showFilesLink?: boolean;
+    guest?: boolean;
+    allowFolderSelection?: boolean;
+    initialFolderId?: number;
+}) {
     const input = useRef<HTMLInputElement>(null);
     const queue = useRef(Promise.resolve());
     const nextId = useRef(0);
@@ -98,41 +128,60 @@ export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
     const dragDepth = useRef(0);
     const [dragging, setDragging] = useState(false);
     const [share, setShare] = useState(false);
+    const selectFolder = allowFolderSelection && !guest;
+    const folders = useFolders(selectFolder);
+    const [chosenFolder, setChosenFolder] = useState<number | null>();
+    const folderId = chosenFolder === undefined ? (initialFolderId ?? null) : chosenFolder;
+    const unavailableFolder =
+        folderId !== null && folders !== undefined && !folders.folders.some((folder) => folder.id === folderId);
+    const folderBlocked = selectFolder && (unavailableFolder || (folderId !== null && folders === undefined));
     const [uploads, setUploads] = useState<Upload[]>([]);
     const [clipboardStatus, setClipboardStatus] = useState('');
 
-    const run = useCallback((upload: Upload) => {
-        if (busy.current.has(upload.id)) return;
-        busy.current.add(upload.id);
+    const run = useCallback(
+        (upload: Upload) => {
+            if (busy.current.has(upload.id)) return;
+            busy.current.add(upload.id);
 
-        function setStatus(state: UploadState) {
-            setUploads((items) => items.map((item) => (item.id === upload.id ? { ...upload, state } : item)));
-        }
-
-        setStatus({ status: 'queued' });
-        queue.current = queue.current.then(async () => {
-            setStatus({ status: 'uploading' });
-            try {
-                const file = await uploadFile(upload, (progress) => setStatus({ status: 'uploading', progress }));
-                setStatus({ status: 'complete', file });
-            } catch (error) {
-                const message =
-                    error instanceof ApiError
-                        ? (Object.values(error.fields).flat()[0] ?? error.message)
-                        : 'Upload failed. Check your connection and try again.';
-                setStatus({ status: 'failed', message });
-            } finally {
-                busy.current.delete(upload.id);
+            function setStatus(state: UploadState) {
+                setUploads((items) => items.map((item) => (item.id === upload.id ? { ...upload, state } : item)));
             }
-        });
-    }, []);
+
+            setStatus({ status: 'queued' });
+            queue.current = queue.current.then(async () => {
+                setStatus({ status: 'uploading' });
+                try {
+                    const file = await uploadFile(upload, guest, (progress) =>
+                        setStatus({ status: 'uploading', progress }),
+                    );
+                    setStatus({ status: 'complete', file });
+                    onUploaded?.();
+                } catch (error) {
+                    const message =
+                        error instanceof ApiError
+                            ? (Object.values(error.fields).flat()[0] ?? error.message)
+                            : 'Upload failed. Check your connection and try again.';
+                    setStatus({
+                        status: 'failed',
+                        message,
+                        retryable: error instanceof ApiError && error.fields.folder_id ? false : undefined,
+                    });
+                } finally {
+                    busy.current.delete(upload.id);
+                }
+            });
+        },
+        [guest, onUploaded],
+    );
 
     const enqueue = useCallback(
         (files: FileList | readonly File[]) => {
+            if (folderBlocked) return;
             const additions = Array.from(files, (source): Upload => ({
                 id: nextId.current++,
                 source,
                 share,
+                folderId: selectFolder ? folderId : null,
                 state:
                     source.size > maxFileBytes
                         ? { status: 'failed', message: `The limit is ${formatBytes(maxFileBytes)} per file.` }
@@ -141,7 +190,7 @@ export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
             setUploads((items) => [...items, ...additions]);
             additions.filter((upload) => upload.state.status === 'queued').forEach(run);
         },
-        [maxFileBytes, run, share],
+        [folderBlocked, folderId, maxFileBytes, run, selectFolder, share],
     );
 
     useEffect(() => {
@@ -176,7 +225,8 @@ export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
     async function copyLink(url: string) {
         try {
             await navigator.clipboard.writeText(url);
-            setClipboardStatus('Share link copied.');
+            setClipboardStatus('');
+            notifyCopied();
         } catch {
             setClipboardStatus('Could not copy the link. Open the link to copy it from the address bar.');
         }
@@ -184,6 +234,18 @@ export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
 
     return (
         <div className="flex flex-col gap-4">
+            {selectFolder && (
+                <div className="w-full max-w-sm">
+                    <FolderSelect
+                        label="Upload to folder"
+                        result={folders}
+                        value={folderId}
+                        onChange={setChosenFolder}
+                        allowNoFolder
+                        unavailable={unavailableFolder}
+                    />
+                </div>
+            )}
             <section
                 aria-labelledby="drop-title"
                 className={cn(
@@ -234,15 +296,19 @@ export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
                         event.currentTarget.value = '';
                     }}
                 />
-                <Button type="button" onClick={() => input.current?.click()} size="lg">
+                <Button type="button" disabled={folderBlocked} onClick={() => input.current?.click()} size="lg">
                     Choose files
                 </Button>
             </section>
             <div className="flex flex-wrap items-center justify-between gap-3">
-                <Field orientation="horizontal" className="w-auto">
-                    <Checkbox id="share-new-uploads" checked={share} onCheckedChange={setShare} />
-                    <FieldLabel htmlFor="share-new-uploads">Create a public share link</FieldLabel>
-                </Field>
+                {guest ? (
+                    <p className="text-sm text-muted-foreground">Files are sent to an administrator for review.</p>
+                ) : (
+                    <Field orientation="horizontal" className="w-auto">
+                        <Checkbox id="share-new-uploads" checked={share} onCheckedChange={setShare} />
+                        <FieldLabel htmlFor="share-new-uploads">Create a public share link</FieldLabel>
+                    </Field>
+                )}
                 <p className="text-xs text-muted-foreground">Up to {formatBytes(maxFileBytes)} per file</p>
             </div>
             {uploads.length > 0 && (
@@ -256,7 +322,11 @@ export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
                                     {upload.state.status === 'complete' && (
                                         <span>
                                             {formatBytes(upload.source.size)} ·{' '}
-                                            {upload.state.file.url ? 'Public link ready' : 'Private'}
+                                            {guest
+                                                ? 'Pending review'
+                                                : upload.state.file?.url
+                                                  ? 'Public link ready'
+                                                  : 'Private'}
                                         </span>
                                     )}
                                     {upload.state.status === 'queued' && 'Queued'}
@@ -277,13 +347,15 @@ export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
                             {upload.state.status === 'uploading' && upload.state.progress === undefined && (
                                 <Spinner aria-hidden="true" />
                             )}
-                            {upload.state.status === 'failed' && upload.source.size <= maxFileBytes && (
-                                <Button size="sm" variant="outline" type="button" onClick={() => run(upload)}>
-                                    <RotateCcw data-icon="inline-start" /> Retry
-                                </Button>
-                            )}
+                            {upload.state.status === 'failed' &&
+                                upload.state.retryable !== false &&
+                                upload.source.size <= maxFileBytes && (
+                                    <Button size="sm" variant="outline" type="button" onClick={() => run(upload)}>
+                                        <RotateCcw data-icon="inline-start" /> Retry
+                                    </Button>
+                                )}
                             {upload.state.status === 'complete' &&
-                                (upload.state.file.url ? (
+                                (upload.state.file?.url ? (
                                     <div className="flex items-center gap-1">
                                         <Button
                                             size="sm"
@@ -292,7 +364,7 @@ export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
                                             onClick={() =>
                                                 void copyLink(
                                                     upload.state.status === 'complete'
-                                                        ? (upload.state.file.url ?? '')
+                                                        ? (upload.state.file?.url ?? '')
                                                         : '',
                                                 )
                                             }
@@ -320,9 +392,9 @@ export function UploadBox({ maxFileBytes }: { maxFileBytes: number }) {
                     {clipboardStatus}
                 </p>
             )}
-            {uploads.length > 0 && (
-                <ButtonLink variant="link" href="/dashboard/library" className="self-start px-0">
-                    Open library <ArrowUpRight data-icon="inline-end" />
+            {showFilesLink && uploads.length > 0 && (
+                <ButtonLink variant="link" href="/dashboard/files" className="self-start px-0">
+                    Open files <ArrowUpRight data-icon="inline-end" />
                 </ButtonLink>
             )}
         </div>

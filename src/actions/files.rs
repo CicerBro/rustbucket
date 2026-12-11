@@ -9,13 +9,15 @@ use uuid::Uuid;
 
 use crate::config::vault::Vault;
 use crate::jobs::file_thumbnail;
-use crate::models::{StoredFile, User};
+use crate::models::{Folder, InstanceSettings, StoredFile, User};
+use crate::support::file_categories::PreviewKind;
 
 pub struct NewStoredFile<'a> {
     pub name: &'a str,
     pub mime_type: Option<&'a str>,
     pub size: u64,
     pub is_public: bool,
+    pub folder_id: Option<u64>,
     pub identifier: String,
 }
 
@@ -24,12 +26,18 @@ pub struct FileResource {
     #[serde(flatten)]
     file: StoredFile,
     url: Option<String>,
+    preview_kind: Option<PreviewKind>,
 }
 
 impl From<StoredFile> for FileResource {
     fn from(file: StoredFile) -> Self {
         let url = file.shared_url();
-        Self { file, url }
+        let preview_kind = PreviewKind::for_mime_type(&file.mime_type);
+        Self {
+            file,
+            url,
+            preview_kind,
+        }
     }
 }
 
@@ -63,6 +71,7 @@ where
 {
     validate_upload_name(upload.name)?;
     validate_upload_size(upload.size)?;
+    upload_folder(owner, upload.folder_id).await?;
 
     let disk = storage::disk("vault")?;
     let storage_key = new_identifier();
@@ -77,8 +86,9 @@ where
                 .first_or_fail()
                 .await?;
             check_quota(&owner, upload.size).await?;
+            let folder = upload_folder(&owner, upload.folder_id).await?;
 
-            create!(StoredFile {
+            let file = create!(StoredFile {
                 user_id: owner.id,
                 identifier: upload.identifier.clone(),
                 storage_key: storage_key.clone(),
@@ -87,7 +97,11 @@ where
                 size: upload.size,
                 is_public: upload.is_public,
             })
-            .await
+            .await?;
+            if let Some(folder) = folder {
+                folder.files().attach(file.id).await?;
+            }
+            Ok(file)
         })
         .await
     }
@@ -104,10 +118,27 @@ where
     result
 }
 
-pub async fn destroy(mut file: StoredFile) -> laravel::Result<()> {
+pub(crate) async fn upload_folder(owner: &User, folder_id: Option<u64>) -> laravel::Result<Option<Folder>> {
+    let Some(folder_id) = folder_id else {
+        return Ok(None);
+    };
+    let folder = Folder::query()
+        .filter(Folder::id.eq(folder_id) & Folder::user_id.eq(owner.id))
+        .first()
+        .await?;
+    if folder.is_none() {
+        invalid!(folder_id => "This folder is unavailable. Select another destination and upload the file again.");
+    }
+    Ok(folder)
+}
+
+pub async fn destroy(file: StoredFile) -> laravel::Result<()> {
     file_thumbnail::file_lock(&file)?
         .block(2.seconds())
         .get(async || {
+            let Some(mut file) = StoredFile::find(file.id).await? else {
+                return Ok(());
+            };
             let disk = storage::disk("vault")?;
             update!(file { is_deleting: true }).await?;
             disk.delete(&file_thumbnail::storage_path(&file)).await?;
@@ -118,7 +149,10 @@ pub async fn destroy(mut file: StoredFile) -> laravel::Result<()> {
         .await
 }
 
-fn verified_stream(source: impl Stream<Item = laravel::Result<Bytes>>, mut remaining: u64) -> impl Stream<Item = laravel::Result<Bytes>> {
+fn verified_stream(
+    source: impl Stream<Item = laravel::Result<Bytes>>,
+    mut remaining: u64,
+) -> impl Stream<Item = laravel::Result<Bytes>> {
     try_stream! {
         let mut source = std::pin::pin!(source);
         while let Some(bytes) = source.try_next().await? {
@@ -136,8 +170,15 @@ fn upload_size_mismatch() -> laravel::Error {
 }
 
 pub(crate) async fn check_quota(owner: &User, size: u64) -> laravel::Result<()> {
-    let default = laravel::config().section::<Vault>().default_quota_bytes;
-    let Some(quota) = owner.quota_bytes.or(default) else {
+    if owner.is_deleting {
+        return Err(laravel::abort_with(409, "This account is being deleted."));
+    }
+
+    let quota = match owner.quota_bytes {
+        Some(quota) => Some(quota),
+        None => InstanceSettings::default_quota_bytes().await?,
+    };
+    let Some(quota) = quota else {
         return Ok(());
     };
 

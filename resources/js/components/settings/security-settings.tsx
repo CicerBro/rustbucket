@@ -6,6 +6,7 @@ import {
 import { Copy, Fingerprint, KeyRound, Plus } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
 
+import { PasswordConfirmationDialog } from '@/components/settings/password-confirmation-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
     AlertDialog,
@@ -19,20 +20,13 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-    Dialog,
-    DialogClose,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
 import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
-import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { ApiError, requestJson } from '@/lib/api';
+import { formText } from '@/lib/form-data';
+import { notifyCopied } from '@/lib/toast';
 
 const passkeysPath = '/user/passkeys';
 const apiKeysPath = '/user/api-keys';
@@ -90,27 +84,16 @@ export function SecuritySettings({ passkeysEnabled }: { passkeysEnabled: boolean
     const busy = activeSection !== null;
     const [notice, setNotice] = useState<Notice | null>(null);
     const [confirmation, setConfirmation] = useState<Operation | null>(null);
-    const [passwordError, setPasswordError] = useState<string>();
-    const passwordInput = useRef<HTMLInputElement>(null);
     const [issued, setIssued] = useState<IssuedKey | null>(null);
 
-    async function perform(operation: Operation, password?: string) {
+    async function perform(operation: Operation, allowConfirmation = true) {
         setActiveSection(operation.section);
         setNotice(null);
-        setPasswordError(undefined);
-        let confirming = password !== undefined;
 
         try {
-            if (confirming) {
-                await requestJson('/user/password-confirmation', { method: 'POST', body: { password } });
-                confirming = false;
-                setConfirmation(null);
-            }
             await operation.run();
         } catch (error) {
-            if (confirming) {
-                setPasswordError(errorMessage(error, 'password'));
-            } else if (password === undefined && error instanceof ApiError && error.status === 423) {
+            if (allowConfirmation && error instanceof ApiError && error.status === 423) {
                 setConfirmation(operation);
             } else {
                 setNotice({ section: operation.section, message: errorMessage(error), failed: true });
@@ -313,56 +296,16 @@ export function SecuritySettings({ passkeysEnabled }: { passkeysEnabled: boolean
                     </form>
                 </CardFooter>
             </Card>
-            <Dialog
-                open={confirmation !== null}
-                onOpenChange={(open) => {
-                    if (!open && !busy) setConfirmation(null);
-                }}
-            >
-                <DialogContent initialFocus={passwordInput} showCloseButton={false}>
-                    <DialogHeader>
-                        <DialogTitle>Confirm your password</DialogTitle>
-                        <DialogDescription>
-                            Enter your current password to continue changing your credentials.
-                        </DialogDescription>
-                    </DialogHeader>
-                    <form
-                        className="flex flex-col gap-4"
-                        onSubmit={(event) => {
-                            event.preventDefault();
-                            if (!confirmation) return;
-                            const password = formText(new FormData(event.currentTarget), 'password');
-                            void perform(confirmation, password);
-                        }}
-                    >
-                        <FieldGroup>
-                            <Field data-invalid={Boolean(passwordError)} data-disabled={busy}>
-                                <FieldLabel htmlFor="confirm-password">Current password</FieldLabel>
-                                <Input
-                                    ref={passwordInput}
-                                    id="confirm-password"
-                                    name="password"
-                                    type="password"
-                                    autoComplete="current-password"
-                                    required
-                                    disabled={busy}
-                                    aria-invalid={Boolean(passwordError)}
-                                    aria-describedby={passwordError ? 'confirm-password-error' : undefined}
-                                />
-                                {passwordError && <FieldError id="confirm-password-error">{passwordError}</FieldError>}
-                            </Field>
-                        </FieldGroup>
-                        <DialogFooter>
-                            <DialogClose render={<Button type="button" variant="outline" disabled={busy} />}>
-                                Cancel
-                            </DialogClose>
-                            <Button type="submit" disabled={busy}>
-                                {busy && <Spinner data-icon="inline-start" />} Confirm password
-                            </Button>
-                        </DialogFooter>
-                    </form>
-                </DialogContent>
-            </Dialog>
+            {confirmation && (
+                <PasswordConfirmationDialog
+                    description="Enter your current password to continue changing your credentials."
+                    onClose={() => setConfirmation(null)}
+                    onConfirmed={() => {
+                        setConfirmation(null);
+                        void perform(confirmation, false);
+                    }}
+                />
+            )}
         </>
     );
 }
@@ -507,6 +450,7 @@ function IssuedToken({ token, onDismiss }: { token: string; onDismiss: () => voi
     async function copy() {
         try {
             await navigator.clipboard.writeText(token);
+            notifyCopied();
             setCopyStatus('Copied.');
         } catch {
             setCopyStatus('Select and copy the key manually.');
@@ -554,14 +498,9 @@ function DateLabel({ value }: { value: string }) {
     return <time dateTime={value}>{dates.format(new Date(value))}</time>;
 }
 
-function formText(fields: FormData, name: string) {
-    const value = fields.get(name);
-    return typeof value === 'string' ? value : '';
-}
-
-function errorMessage(error: unknown, field?: string) {
+function errorMessage(error: unknown) {
     if (error instanceof ApiError) {
-        const violations = field ? error.fields[field] : Object.values(error.fields)[0];
+        const violations = Object.values(error.fields)[0];
         return violations?.[0] ?? error.message;
     }
 

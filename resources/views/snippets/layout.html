@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <link rel="icon" href="{{ favicon_url or '/favicon.svg' }}">
+    <title>{% block title %}{% endblock %} · {{ app_name }}</title>
+    {% block scripts %}{% endblock %}
+    <style>
+        :root {
+            color-scheme: dark;
+            --page: #1b1f26;
+            --panel: #21252b;
+            --border: #3a404b;
+            --text: #dce0e7;
+            --muted: #abb2bf;
+            --accent: #61afef;
+            font: 1rem/1.5 system-ui, sans-serif;
+            color: var(--text);
+            background: var(--page);
+        }
+        *, *::before, *::after { box-sizing: border-box; }
+        body { margin: 0; }
+        a { color: var(--accent); text-underline-offset: .22em; }
+        a:hover { color: #a4d6ff; }
+        a:focus-visible, button:focus-visible, input:focus-visible, pre:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+        .shell { inline-size: min(100% - 2rem, 76rem); margin-inline: auto; }
+        .topbar { background: var(--panel); border-block-end: 1px solid var(--border); }
+        .topbar .shell { padding-block: .9rem; }
+        .brand { display: inline-flex; align-items: center; gap: .65rem; color: var(--text); font-weight: 700; text-decoration: none; }
+        .brand img { flex: none; object-fit: contain; }
+        main { padding-block: clamp(1.75rem, 5vw, 3.75rem); }
+        .page-heading { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem 2rem; margin-block-end: 1.5rem; }
+        .page-heading > div { min-inline-size: 0; }
+        h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.12; letter-spacing: -.035em; overflow-wrap: anywhere; margin: 0; }
+        .snippet-meta { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; color: var(--muted); margin: .7rem 0 0; }
+        .badge { padding: .1rem .5rem; border: 1px solid var(--border); border-radius: 999px; font-size: .75rem; font-weight: 600; }
+        .action { display: inline-flex; align-items: center; gap: .35rem; padding: .5rem .85rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--panel); color: var(--accent); font: inherit; font-size: .875rem; font-weight: 600; text-decoration: none; cursor: pointer; }
+        .action:hover { border-color: var(--accent); }
+        .action[hidden] { display: none; }
+        .snippet-meta .action { min-block-size: 2rem; padding: .2rem .55rem; }
+        .copy-status { font-size: .875rem; }
+        .copy-url { width: 100%; margin-block-start: .65rem; padding: .4rem .6rem; border: 1px solid var(--border); border-radius: .45rem; color: var(--text); background: var(--panel); font: inherit; }
+        .snippet {
+            max-block-size: min(74vh, 65rem);
+            margin: 0;
+            overflow: auto;
+            color: var(--syntax-fg);
+            background: var(--syntax-bg);
+            border: 1px solid var(--border);
+            border-radius: .75rem;
+            padding: 1rem clamp(.8rem, 2vw, 1.5rem);
+            tab-size: 4;
+            font-size: .9rem;
+            line-height: 1.7;
+        }
+        code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+        pre code { font-size: inherit; }
+    </style>
+</head>
+<body>
+    <header class="topbar">
+        <div class="shell">
+            <a class="brand" href="/">
+                <img src="{{ logo_url or '/favicon.svg' }}" alt="" width="24" height="24">
+                {{ app_name }}
+            </a>
+        </div>
+    </header>
+    <main class="shell">{% block content %}{% endblock %}</main>
+</body>
+</html>

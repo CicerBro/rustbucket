@@ -47,12 +47,14 @@ pub fn record(session: &Session, user: &User) {
 }
 
 pub fn require(session: &Session, user: &User) -> laravel::Result<()> {
-    if session
-        .get::<Confirmation>(CONFIRMATION)
-        .is_some_and(|confirmation| confirmation.user_id == user.id && confirmation.expires_at > Timestamp::from(laravel::now()))
-    {
+    if session.get::<Confirmation>(CONFIRMATION).is_some_and(|confirmation| {
+        confirmation.user_id == user.id && confirmation.expires_at > Timestamp::from(laravel::now())
+    }) {
         return Ok(());
     }
 
-    Err(laravel::abort_with(423, "Confirm your password before changing credentials."))
+    Err(laravel::abort_with(
+        423,
+        "Confirm your password before changing credentials.",
+    ))
 }

@@ -1,10 +1,11 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::Throttle;
+use laravel::http::middleware::{LimitUploads, Throttle};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
-    admin_dashboard, admin_settings, admin_users, api_keys, dashboard, documentation, files, folder_shares, passkey_sessions, passkeys,
-    password_confirmations, sessions, settings, short_links, snippets, welcome,
+    admin_dashboard, admin_settings, admin_users, api_keys, collections, dashboard, documentation, file_pages, files,
+    folder_archives, folder_shares, passkey_sessions, passkeys, password_confirmations, profiles, quarantine,
+    registrations, sessions, settings, short_links, snippets, welcome,
 };
 use crate::http::middleware::authorize_admin;
 use crate::routes::api;
@@ -14,9 +15,19 @@ pub fn routes(route: &mut Router) {
     route.get("/docs", documentation::show);
     route.get("/docs/openapi.yaml", documentation::specification);
     route.get("/docs/scalar.js", documentation::script);
+    route.get("/brand/logo.png", admin_settings::logo);
+    route.get("/brand/favicon.png", admin_settings::favicon);
+    route
+        .post("/uploads/guest", quarantine::store)
+        .middleware(Throttle::per_minute(5).bucket("guest-uploads"))
+        .middleware(LimitUploads::megabytes(17));
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
+        route.get("/register", registrations::create);
+        route
+            .post("/register", registrations::store)
+            .middleware(Throttle::per_minute(5).bucket("registration"));
         route
             .post("/login", sessions::store)
             .middleware(Throttle::per_minute(6).bucket("password-login"));
@@ -31,6 +42,7 @@ pub fn routes(route: &mut Router) {
     route.middleware(Authenticate).group(|route| {
         route.post("/logout", sessions::destroy);
         route.get("/user", sessions::show);
+        route.patch("/user", profiles::update);
         route
             .post("/user/password-confirmation", password_confirmations::store)
             .middleware(Throttle::per_minute(6).bucket("password-confirmation"));
@@ -49,18 +61,42 @@ pub fn routes(route: &mut Router) {
         route.delete("/user/api-keys/{id}", api_keys::destroy);
 
         route.get("/dashboard", dashboard::show);
-        route.inertia("/dashboard/library", "Library");
+        route.get("/dashboard/files", collections::files);
+        route.get("/dashboard/files/{id}", file_pages::show);
+        route.get("/dashboard/gallery", file_pages::gallery);
+        route.get("/dashboard/folders", folder_archives::index);
+        route.get("/dashboard/snippets", collections::snippets);
+        route.get("/dashboard/short-links", collections::short_links);
+        route.get("/dashboard/library", collections::show);
         route.get("/settings", settings::show);
     });
 
-    route.prefix("/admin").middleware((Authenticate, authorize_admin)).group(|route| {
-        route.get("/", admin_dashboard::show);
-        route.get("/settings", admin_settings::show);
-        route.get("/users", admin_users::index);
-        route.post("/users", admin_users::store);
-        route.get("/users/{id}", admin_users::show);
-        route.patch("/users/{id}", admin_users::update);
-    });
+    route
+        .prefix("/admin")
+        .middleware((Authenticate, authorize_admin))
+        .group(|route| {
+            route.get("/", admin_dashboard::show);
+            route.get("/settings", admin_settings::show);
+            route.patch("/settings", admin_settings::update);
+            route
+                .post("/settings/logo", admin_settings::store_logo)
+                .middleware(LimitUploads::megabytes(3));
+            route.delete("/settings/logo", admin_settings::destroy_logo);
+            route
+                .post("/settings/favicon", admin_settings::store_favicon)
+                .middleware(LimitUploads::megabytes(3));
+            route.delete("/settings/favicon", admin_settings::destroy_favicon);
+            route.get("/quarantine", quarantine::show);
+            route.get("/quarantine/items", quarantine::index);
+            route.get("/quarantine/{id}/download", quarantine::download);
+            route.post("/quarantine/{id}/approval", quarantine::approve);
+            route.delete("/quarantine/{id}", quarantine::destroy);
+            route.get("/users", admin_users::index);
+            route.post("/users", admin_users::store);
+            route.get("/users/{id}", admin_users::show);
+            route.patch("/users/{id}", admin_users::update);
+            route.delete("/users/{id}", admin_users::destroy);
+        });
 
     route
         .prefix("/library")
@@ -68,9 +104,14 @@ pub fn routes(route: &mut Router) {
         .middleware(Throttle::per_minute(240).bucket("library-web"))
         .group(api::library);
 
+    route
+        .get("/library/files/{id}/preview", file_pages::preview)
+        .middleware(Authenticate);
+
     route.get("/f/{identifier}", files::shared);
     route.get("/s/{identifier}", snippets::shared);
     route.get("/s/{identifier}/raw", snippets::raw);
+    route.get("/s/assets/copy.js", snippets::copy_script);
     route.get("/a/{token}", folder_shares::show);
     route.get("/l/{identifier}", short_links::redirect);
 

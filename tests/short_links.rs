@@ -42,7 +42,9 @@ async fn a_short_link_can_be_created_updated_and_deleted(app: Application) -> la
         .await
         .assert_ok()
         .assert_json_path("destination", "http://example.test/updated");
-    app.get(&short_path).await.assert_redirect_to("http://example.test/updated");
+    app.get(&short_path)
+        .await
+        .assert_redirect_to("http://example.test/updated");
 
     app.delete(&resource_path).acting_as(&owner).await.assert_no_content();
     app.get(&short_path).await.assert_not_found();
@@ -80,13 +82,17 @@ async fn short_link_management_is_scoped_to_the_owner(app: Application) -> larav
         .await
         .assert_ok()
         .assert_json_path("data.0.id", id);
-    app.get("/l/project-docs").await.assert_redirect_to("https://example.test/a");
+    app.get("/l/project-docs")
+        .await
+        .assert_redirect_to("https://example.test/a");
 
     Ok(())
 }
 
 #[laravel::test]
-async fn an_expired_short_link_stops_redirecting_until_its_expiration_is_cleared(app: Application) -> laravel::Result<()> {
+async fn an_expired_short_link_stops_redirecting_until_its_expiration_is_cleared(
+    app: Application,
+) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     app.travel_to("2030-01-01T00:00:00Z".parse::<Timestamp>()?);
     let response = app
@@ -107,7 +113,9 @@ async fn an_expired_short_link_stops_redirecting_until_its_expiration_is_cleared
         .await
         .assert_ok()
         .assert_json_path("expires_at", "2030-01-01T01:00:00Z");
-    app.get("/l/temporary").await.assert_redirect_to("https://example.test/updates");
+    app.get("/l/temporary")
+        .await
+        .assert_redirect_to("https://example.test/updates");
 
     app.travel(1.hours());
     app.get("/l/temporary").await.assert_not_found();
@@ -117,7 +125,9 @@ async fn an_expired_short_link_stops_redirecting_until_its_expiration_is_cleared
         .await
         .assert_ok()
         .assert_json_path("expires_at", serde_json::Value::Null);
-    app.get("/l/temporary").await.assert_redirect_to("https://example.test/updates");
+    app.get("/l/temporary")
+        .await
+        .assert_redirect_to("https://example.test/updates");
 
     Ok(())
 }
@@ -125,7 +135,11 @@ async fn an_expired_short_link_stops_redirecting_until_its_expiration_is_cleared
 #[laravel::test]
 async fn short_links_reject_invalid_destinations_and_conflicting_aliases(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
-    for destination in ["javascript:alert(1)", "//example.test", "https://example.test\nX-Fake: test"] {
+    for destination in [
+        "javascript:alert(1)",
+        "//example.test",
+        "https://example.test\nX-Fake: test",
+    ] {
         app.post("/api/short-links")
             .acting_as(&owner)
             .json(json!({ "destination": destination }))
@@ -151,7 +165,9 @@ async fn short_links_reject_invalid_destinations_and_conflicting_aliases(app: Ap
         .json(json!({ "destination": "https://example.test/two", "identifier": "example" }))
         .await
         .assert_status(409);
-    app.get("/l/example").await.assert_redirect_to("https://example.test/one");
+    app.get("/l/example")
+        .await
+        .assert_redirect_to("https://example.test/one");
 
     Ok(())
 }

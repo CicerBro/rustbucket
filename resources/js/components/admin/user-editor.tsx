@@ -1,7 +1,18 @@
 import { PencilIcon, UserPlusIcon } from 'lucide-react';
 import { type FormEvent, useId, useRef, useState } from 'react';
 
+import { readQuotaBytes, StorageQuotaField } from '@/components/storage-quota-field';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -52,15 +63,13 @@ export function UserEditor({
         const form = event.currentTarget;
         const formData = new FormData(form);
         const name = formText(formData, 'name').trim();
-        const quota = formText(formData, 'quota_bytes').trim();
-        const previousQuota = account?.quota_bytes?.toString() ?? '';
+        const quotaBytes = readQuotaBytes(formData, account?.quota_bytes);
 
         setError('');
         setFieldErrors({});
 
-        const quotaBytes = quota === '' ? null : Number(quota);
-        if (quota !== previousQuota && quotaBytes !== null && (!Number.isSafeInteger(quotaBytes) || quotaBytes < 0)) {
-            setFieldErrors({ quota_bytes: 'Enter a whole number of bytes between 0 and 9,007,199,254,740,991.' });
+        if (Number.isNaN(quotaBytes)) {
+            setFieldErrors({ quota_bytes: 'Enter a nonnegative quota below 8,388,608 GiB.' });
             const control = form.elements.namedItem('quota_bytes');
             if (control instanceof HTMLElement) control.focus();
             return;
@@ -69,7 +78,7 @@ export function UserEditor({
         setSaving(true);
         try {
             const body = account
-                ? { name, ...(quota !== previousQuota && { quota_bytes: quotaBytes }) }
+                ? { name, ...(quotaBytes !== account.quota_bytes && { quota_bytes: quotaBytes }) }
                 : {
                       name,
                       email: formText(formData, 'email').trim(),
@@ -117,14 +126,14 @@ export function UserEditor({
         >
             {account ? (
                 <DialogTrigger
-                    render={<Button type="button" variant="outline" size="sm" />}
+                    render={<Button type="button" variant="ghost" size="icon-sm" />}
                     aria-label={`Edit ${account.name}`}
+                    title="Edit user"
                 >
-                    <PencilIcon data-icon="inline-start" />
-                    Edit
+                    <PencilIcon />
                 </DialogTrigger>
             ) : (
-                <DialogTrigger render={<Button type="button" />}>
+                <DialogTrigger render={<Button type="button" className="cursor-pointer" />}>
                     <UserPlusIcon data-icon="inline-start" />
                     Add user
                 </DialogTrigger>
@@ -207,23 +216,13 @@ export function UserEditor({
                                 </Field>
                             </>
                         )}
-                        <Field data-invalid={Boolean(fieldErrors.quota_bytes)}>
-                            <FieldLabel htmlFor={`${formId}-quota`}>Storage quota (bytes)</FieldLabel>
-                            <Input
-                                id={`${formId}-quota`}
-                                name="quota_bytes"
-                                inputMode="numeric"
-                                pattern="[0-9]+"
-                                defaultValue={account?.quota_bytes ?? ''}
-                                disabled={saving}
-                                aria-invalid={Boolean(fieldErrors.quota_bytes)}
-                                aria-describedby={`${formId}-quota-help${fieldErrors.quota_bytes ? ` ${formId}-quota-error` : ''}`}
-                            />
-                            <FieldDescription id={`${formId}-quota-help`}>
-                                Leave blank to use the instance default.
-                            </FieldDescription>
-                            <FieldError id={`${formId}-quota-error`}>{fieldErrors.quota_bytes}</FieldError>
-                        </Field>
+                        <StorageQuotaField
+                            id={`${formId}-quota`}
+                            defaultBytes={account?.quota_bytes ?? null}
+                            description="Leave blank to use the instance default. The default is unlimited unless configured."
+                            disabled={saving}
+                            error={fieldErrors.quota_bytes}
+                        />
                     </FieldGroup>
                     <DialogFooter>
                         <DialogClose render={<Button type="button" variant="outline" disabled={saving} />}>
@@ -237,5 +236,85 @@ export function UserEditor({
                 </form>
             </DialogContent>
         </Dialog>
+    );
+}
+
+export function DeleteUserDialog({
+    user,
+    close,
+    onDeleted,
+}: {
+    user: AdminAccount | null;
+    close: () => void;
+    onDeleted: (account: AdminAccount) => void;
+}) {
+    if (!user) return null;
+
+    return <UserDeletion key={user.id} user={user} close={close} onDeleted={onDeleted} />;
+}
+
+function UserDeletion({
+    user,
+    close,
+    onDeleted,
+}: {
+    user: AdminAccount;
+    close: () => void;
+    onDeleted: (account: AdminAccount) => void;
+}) {
+    const cancelRef = useRef<HTMLButtonElement>(null);
+    const [deleting, setDeleting] = useState(false);
+    const [error, setError] = useState('');
+
+    async function remove() {
+        if (deleting) return;
+        setDeleting(true);
+        setError('');
+        try {
+            await requestJson(`/admin/users/${user.id}`, { method: 'DELETE' });
+            onDeleted(user);
+            close();
+        } catch (failure) {
+            setError(failure instanceof ApiError ? failure.message : 'The account could not be deleted.');
+            setDeleting(false);
+        }
+    }
+
+    return (
+        <AlertDialog
+            open
+            onOpenChange={(open) => {
+                if (!open && !deleting) close();
+            }}
+        >
+            <AlertDialogContent initialFocus={cancelRef}>
+                <AlertDialogHeader>
+                    <AlertDialogTitle>Delete {user.name}?</AlertDialogTitle>
+                    <AlertDialogDescription className="break-words">
+                        This permanently removes {user.email} and all their files, folders, snippets, short links, and
+                        access credentials.
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                {error && (
+                    <Alert variant="destructive">
+                        <AlertDescription>{error}</AlertDescription>
+                    </Alert>
+                )}
+                <AlertDialogFooter>
+                    <AlertDialogCancel ref={cancelRef} disabled={deleting}>
+                        Cancel
+                    </AlertDialogCancel>
+                    <AlertDialogAction
+                        type="button"
+                        variant="destructive"
+                        disabled={deleting}
+                        onClick={() => void remove()}
+                    >
+                        {deleting && <Spinner data-icon="inline-start" />}
+                        Delete user
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
     );
 }

@@ -11,7 +11,9 @@ fn database(env: &Env) -> Database {
     database
         .add_connection(
             "sqlite",
-            ConnectionConfig::new("sqlite://storage/app/rustbucket.sqlite?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000"),
+            ConnectionConfig::new(
+                "sqlite://storage/app/rustbucket.sqlite?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000",
+            ),
         )
         .apply_env(env);
 

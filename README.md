@@ -8,13 +8,17 @@ Rustbucket is a self-hosted library for sharing files, syntax-highlighted snippe
 cp -n .env.example .env
 cargo run -- key:generate
 cargo run -- migrate
-cargo run -- app:user:create --admin
+cargo run -- app:user:create
 cargo run
 ```
 
-Generate an application key only when setting up a new instance. Keep the existing key when updating an instance with active sessions. The account command prompts for a name, email, and password. Open [the API reference](http://localhost:8000/docs) to browse the endpoints and download the OpenAPI definition. The Scalar page and its JavaScript ship with the Rust binary.
+Generate an application key only when setting up a new instance. Keep the existing key when updating an instance with active sessions. The account command prompts for a name, email, and password and makes the first account an administrator. Add `--admin` when creating another administrator. Open [the API reference](http://localhost:8000/docs) to browse the endpoints and download the OpenAPI definition. The Scalar page and its JavaScript ship with the Rust binary.
 
-The homepage accepts dropped, pasted, or selected files after sign-in. New uploads from the homepage default to private, with an option to create a public share link. Visit `/dashboard` for personal totals and the library, `/settings` for passkeys and API keys, and `/admin` for instance totals and user management. Set `RUSTBUCKET_REPOSITORY_URL` to show a source link on the homepage.
+The homepage and Files page accept dropped, pasted, or selected files after sign-in. Choose a destination on Files or use **Upload here** from a folder. Uploads default to private, with an option to create a public share link. The workspace overview shows your 10 most recent files. Browse images in Gallery, organize files in Folders, and filter Files by name, type, or tag. Select an image, video, audio file, or PDF to preview it. Other files download when selected. Use `/settings` to edit your name or email and manage passkeys and API keys. Set `RUSTBUCKET_REPOSITORY_URL` to show a source link on the homepage.
+
+The admin overview shows the 10 most recent users to sign in. Administrators can manage accounts at `/admin/users` and configure branding, registration, guest uploads, quotas, thumbnails, and folder ZIP downloads at `/admin/settings`. Registration, guest uploads, and folder ZIP downloads are off by default. When guest uploads are enabled, visitors can submit files up to 16 MiB for review. Approval adds the file privately to the reviewing administrator’s library.
+
+Snippets use Syntect syntax highlighting with grammars from two-face and the Catppuccin Macchiato theme. Set `RUSTBUCKET_SNIPPET_THEME` to a bundled theme name to change the instance default. Open any snippet from your workspace to view its highlighted source. Private snippets require the owner's signed-in browser session.
 
 In separate processes, use `cargo run -- queue:work` to generate image thumbnails and `cargo run -- schedule:work` to clean up expired upload sessions. On a server, run the scheduler worker or invoke `schedule:run` every minute.
 
@@ -34,7 +38,7 @@ Set `APP_URL` to the canonical origin used for share links and WebAuthn. Passkey
 
 ## Storage and deployment
 
-SQLite defaults to `storage/app/rustbucket.sqlite` with WAL. Laravel's storage disk abstraction keeps uploaded objects in `storage/app/vault`, with resumable chunks staged separately. Persist `storage/app` and back up the database and vault together. Set `VAULT_MAX_FILE_BYTES` for the file-size limit and `VAULT_DEFAULT_QUOTA_BYTES` for the default account quota. An administrator can set per-account overrides with `PATCH /admin/users/{id}`.
+SQLite defaults to `storage/app/rustbucket.sqlite` with WAL. Laravel's storage disk abstraction keeps uploaded objects in `storage/app/vault`, with resumable chunks staged separately. Persist `storage/app` and back up the database and vault together. Set `VAULT_MAX_FILE_BYTES` for the file-size limit. The default account quota is unlimited unless configured in Admin settings or set with `VAULT_DEFAULT_QUOTA_BYTES`. Individual quotas take precedence.
 
 Build the distributable with `./scripts/build-release.sh`. It uses the minimal nightly toolchain with `trim-paths = "all"` and builds from temporary staging paths so framework diagnostics omit paths to your checkout and Cargo cache. The executable is written to `target/release/rustbucket`. Set `APP_ENV=production`, `APP_DEBUG=false`, a generated `APP_KEY`, and the HTTPS `APP_URL` for a deployment. Run `rustbucket migrate --force` before serving traffic. To serve the web interface, run `npm ci && npm run build` and deploy `public/` and `resources/views/` with the binary.
 

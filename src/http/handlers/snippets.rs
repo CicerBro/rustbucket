@@ -1,6 +1,7 @@
 mod syntax;
 
-use laravel::http::{Created, NoContent};
+use laravel::auth::Auth;
+use laravel::http::{Created, IntoResponse, NoContent};
 use laravel::model::{create, update};
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
@@ -8,8 +9,10 @@ use laravel::time::Timestamp;
 use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
 use laravel::view::{Html, View};
 use serde::Serialize;
+use two_face::theme::EmbeddedThemeName;
 
-use crate::models::{Snippet, User};
+use crate::config::snippets::SnippetAppearance;
+use crate::models::{InstanceSettings, Snippet, User};
 use crate::support::public_url;
 use syntax::Language;
 
@@ -46,6 +49,7 @@ pub struct SnippetResource {
     #[serde(skip_serializing_if = "Option::is_none")]
     content: Option<String>,
     is_public: bool,
+    preview_url: String,
     url: Option<String>,
     raw_url: Option<String>,
     created_at: Timestamp,
@@ -78,7 +82,10 @@ pub async fn store(
     Ok(Created(resource(snippet, true)))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Json<SnippetResource>> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Json<SnippetResource>> {
     let snippet = owned_snippet(id, user.id).await?;
 
     Ok(Json(resource(snippet, true)))
@@ -106,13 +113,45 @@ pub async fn languages() -> Json<&'static [Language]> {
     Json(syntax::languages())
 }
 
-pub async fn shared(Params(identifier): Params<String>) -> laravel::Result<View> {
+pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> laravel::Result<View> {
+    let public = Snippet::is_public.eq(true);
+    let visibility = match auth.id().await? {
+        Some(user_id) => public | Snippet::user_id.eq(user_id),
+        None => public,
+    };
     let Snippet {
-        title, content, language, ..
-    } = shared_snippet(&identifier).await?;
+        title,
+        content,
+        language,
+        is_public,
+        ..
+    } = Snippet::query()
+        .filter(Snippet::identifier.eq(&identifier) & visibility)
+        .first_or_fail()
+        .await?;
 
-    let markup = syntax::highlight(&language, &content).await;
-    let mut page = view("snippets::show", data! { title, identifier, content });
+    let theme = default_theme();
+    let markup = syntax::highlight(&language, &content, theme).await;
+    let language_name = syntax::language_name(&language).unwrap_or(&language);
+    let settings = InstanceSettings::load().await?;
+    let share_url = is_public.then(|| public_url::to(&format!("/s/{identifier}")));
+    let mut page = view(
+        "snippets::show",
+        data! {
+            app_name => settings.display_name,
+            logo_url => settings.logo_url,
+            favicon_url => settings.favicon_url,
+            title,
+            identifier,
+            language_name,
+            line_count => content.lines().count(),
+            is_public,
+            share_url,
+            theme => theme.as_name(),
+            palette => syntax::palette(theme),
+            content,
+        },
+    );
     if let Some(markup) = markup {
         page = page.with_html("highlighted", Html::raw(markup));
     }
@@ -121,22 +160,43 @@ pub async fn shared(Params(identifier): Params<String>) -> laravel::Result<View>
         ("cache-control", "no-store"),
         (
             "content-security-policy",
-            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+            "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         ),
         ("referrer-policy", "no-referrer"),
+        ("x-content-type-options", "nosniff"),
         ("x-frame-options", "DENY"),
         ("x-robots-tag", "noindex"),
     ]))
 }
 
+pub async fn copy_script() -> Response {
+    include_str!("../../../resources/js/snippet-copy.js").with_headers([
+        ("content-type", "text/javascript; charset=utf-8"),
+        ("cache-control", "no-cache"),
+        ("x-content-type-options", "nosniff"),
+    ])
+}
+
 pub async fn raw(Params(identifier): Params<String>) -> laravel::Result<Response> {
-    let snippet = shared_snippet(&identifier).await?;
+    let snippet = Snippet::query()
+        .filter(Snippet::identifier.eq(&identifier) & Snippet::is_public.eq(true))
+        .first_or_fail()
+        .await?;
 
     Ok(snippet.content.with_headers([
         ("cache-control", "no-store"),
         ("content-type", "text/plain; charset=utf-8"),
         ("x-robots-tag", "noindex"),
     ]))
+}
+
+fn default_theme() -> EmbeddedThemeName {
+    laravel::config()
+        .section::<SnippetAppearance>()
+        .theme
+        .as_deref()
+        .and_then(syntax::theme_named)
+        .unwrap_or(syntax::DEFAULT_THEME)
 }
 
 async fn owned_snippet(id: u64, user_id: u64) -> laravel::Result<Snippet> {
@@ -146,16 +206,10 @@ async fn owned_snippet(id: u64, user_id: u64) -> laravel::Result<Snippet> {
         .await
 }
 
-async fn shared_snippet(identifier: &str) -> laravel::Result<Snippet> {
-    Snippet::query()
-        .filter(Snippet::identifier.eq(identifier) & Snippet::is_public.eq(true))
-        .first_or_fail()
-        .await
-}
-
 fn resource(snippet: Snippet, include_content: bool) -> SnippetResource {
-    let url = snippet.is_public.then(|| public_url::to(&format!("/s/{}", snippet.identifier)));
-    let raw_url = url.as_ref().map(|url| format!("{url}/raw"));
+    let preview_url = public_url::to(&format!("/s/{}", snippet.identifier));
+    let url = snippet.is_public.then(|| preview_url.clone());
+    let raw_url = snippet.is_public.then(|| format!("{preview_url}/raw"));
 
     SnippetResource {
         id: snippet.id,
@@ -164,6 +218,7 @@ fn resource(snippet: Snippet, include_content: bool) -> SnippetResource {
         language: snippet.language,
         content: include_content.then_some(snippet.content),
         is_public: snippet.is_public,
+        preview_url,
         url,
         raw_url,
         created_at: snippet.created_at,
@@ -183,7 +238,10 @@ struct SupportedLanguage;
 
 impl ValidationRule for SupportedLanguage {
     async fn validate(&self, field: &Field<'_>) -> std::result::Result<(), RuleError> {
-        let valid = field.value.and_then(|value| value.as_str()).and_then(syntax::canonical_language);
+        let valid = field
+            .value
+            .and_then(|value| value.as_str())
+            .and_then(syntax::canonical_language);
         valid
             .map(|_| ())
             .ok_or_else(|| field.reject("The :attribute field must be a supported syntax language."))

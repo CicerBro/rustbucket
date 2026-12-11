@@ -16,9 +16,14 @@ pub struct User {
     pub remember_token: Option<RememberToken>,
     #[default]
     pub is_admin: bool,
+    #[default]
+    #[serde(skip)]
+    pub is_deleting: bool,
     pub quota_bytes: Option<i64>,
     #[serde(skip)]
     pub passkey_user_handle: Option<String>,
+    #[serde(skip)]
+    pub last_signed_in_at: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

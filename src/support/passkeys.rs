@@ -20,7 +20,10 @@ impl Ceremony {
         let session_hash = digest(session.id().as_bytes());
         let now = laravel::now();
         PasskeyChallenge::query()
-            .filter(PasskeyChallenge::expires_at.le(Timestamp::from(now.clone())) | PasskeyChallenge::session_hash.eq(&session_hash))
+            .filter(
+                PasskeyChallenge::expires_at.le(Timestamp::from(now.clone()))
+                    | PasskeyChallenge::session_hash.eq(&session_hash),
+            )
             .delete()
             .await?;
 

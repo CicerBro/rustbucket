@@ -4,6 +4,7 @@ use app::jobs::file_thumbnail::FileThumbnail;
 use app::models::{StoredFile, User};
 use image::{DynamicImage, ImageFormat};
 use laravel::http::client::Attachment;
+use laravel::model::update;
 use laravel::testing::prelude::*;
 use laravel::{queue, storage};
 
@@ -44,9 +45,51 @@ async fn thumbnails_are_queued_and_accessible_only_to_file_owners(app: Applicati
     let thumbnail = image::load_from_memory_with_format(&bytes, ImageFormat::WebP).map_err(std::io::Error::other)?;
     assert_eq!((thumbnail.width(), thumbnail.height()), (512, 256));
 
-    app.delete(format!("/api/files/{id}")).acting_as(&owner).await.assert_no_content();
+    app.delete(format!("/api/files/{id}"))
+        .acting_as(&owner)
+        .await
+        .assert_no_content();
     FileThumbnail { file_id: id }.handle().await?;
     vault.assert_missing(&preview_path).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn disabling_thumbnails_skips_queued_and_new_uploads(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let vault = storage::fake("vault")?;
+    let mut admin = User::factory().create().await?;
+    update!(admin { is_admin: true }).await?;
+    let owner = User::factory().create().await?;
+    let image = png(64, 64)?;
+    let file = app
+        .post("/api/files")
+        .acting_as(&owner)
+        .attach("file", Attachment::from_data(image.clone(), "before.png"))
+        .await
+        .assert_created()
+        .json();
+    let id = file["id"].as_u64().unwrap();
+    queue.assert_pushed_times::<FileThumbnail>(1);
+
+    app.patch("/admin/settings")
+        .acting_as(&admin)
+        .json(json!({ "thumbnails_enabled": false }))
+        .await
+        .assert_ok();
+    FileThumbnail { file_id: id }.handle().await?;
+    let file = StoredFile::find_or_fail(id).await?;
+    vault
+        .assert_missing(&format!("thumbnails/{}.webp", file.storage_key))
+        .await;
+
+    app.post("/api/files")
+        .acting_as(&owner)
+        .attach("file", Attachment::from_data(image, "after.png"))
+        .await
+        .assert_created();
+    queue.assert_pushed_times::<FileThumbnail>(1);
 
     Ok(())
 }
@@ -76,8 +119,13 @@ async fn unsupported_and_oversized_images_remain_available_as_originals(app: App
     FileThumbnail { file_id: id }.handle().await?;
 
     let file = StoredFile::find_or_fail(id).await?;
-    vault.assert_missing(&format!("thumbnails/{}.webp", file.storage_key)).await;
-    app.get(format!("/api/files/{id}/download")).acting_as(&owner).await.assert_ok();
+    vault
+        .assert_missing(&format!("thumbnails/{}.webp", file.storage_key))
+        .await;
+    app.get(format!("/api/files/{id}/download"))
+        .acting_as(&owner)
+        .await
+        .assert_ok();
 
     Ok(())
 }

@@ -8,7 +8,7 @@ use laravel::queue::{Queueable, job};
 use laravel::storage::{self, NotFound};
 use tokio::sync::Semaphore;
 
-use crate::models::StoredFile;
+use crate::models::{InstanceSettings, StoredFile};
 
 const MAX_INPUT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_INPUT_DIMENSION: u32 = 4096;
@@ -24,6 +24,9 @@ pub struct FileThumbnail {
 #[job(name = "files.thumbnail", tries = 3, backoff = [10.seconds(), 1.minutes()], timeout = 45.seconds())]
 impl FileThumbnail {
     pub async fn handle(self) -> laravel::Result<()> {
+        if !InstanceSettings::thumbnails_enabled().await? {
+            return Ok(());
+        }
         let Some(file) = StoredFile::find(self.file_id).await? else {
             return Ok(());
         };
@@ -58,7 +61,11 @@ impl FileThumbnail {
             .block(2.seconds())
             .get(async || {
                 let exists = StoredFile::query()
-                    .filter(StoredFile::id.eq(file.id) & StoredFile::storage_key.eq(&file.storage_key) & StoredFile::is_deleting.eq(false))
+                    .filter(
+                        StoredFile::id.eq(file.id)
+                            & StoredFile::storage_key.eq(&file.storage_key)
+                            & StoredFile::is_deleting.eq(false),
+                    )
                     .exists()
                     .await?;
                 if exists && disk.missing(&path).await? {
@@ -71,9 +78,18 @@ impl FileThumbnail {
 }
 
 pub(crate) async fn dispatch(file: &StoredFile) {
-    if supports_thumbnail(file)
-        && let Err(error) = (FileThumbnail { file_id: file.id }).dispatch().await
-    {
+    if !supports_thumbnail(file) {
+        return;
+    }
+
+    let result: laravel::Result<()> = async {
+        if InstanceSettings::thumbnails_enabled().await? {
+            (FileThumbnail { file_id: file.id }).dispatch().await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = result {
         laravel::report(error);
     }
 }
@@ -86,7 +102,7 @@ pub(crate) fn storage_path(file: &StoredFile) -> String {
     format!("thumbnails/{}.webp", file.storage_key)
 }
 
-fn supports_thumbnail(file: &StoredFile) -> bool {
+pub(crate) fn supports_thumbnail(file: &StoredFile) -> bool {
     file.size <= MAX_INPUT_BYTES && matches!(file.mime_type.as_str(), "image/jpeg" | "image/png" | "image/webp")
 }
 
@@ -107,7 +123,12 @@ fn render(source: &[u8]) -> image::ImageResult<Vec<u8>> {
     let resized = resized.into_rgba8();
 
     let mut encoded = Vec::new();
-    WebPEncoder::new_lossless(&mut encoded).encode(resized.as_raw(), resized.width(), resized.height(), ExtendedColorType::Rgba8)?;
+    WebPEncoder::new_lossless(&mut encoded).encode(
+        resized.as_raw(),
+        resized.width(),
+        resized.height(),
+        ExtendedColorType::Rgba8,
+    )?;
 
     Ok(encoded)
 }

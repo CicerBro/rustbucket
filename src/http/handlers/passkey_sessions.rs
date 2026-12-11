@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde_json::Value;
 use webauthn_rs::prelude::{DiscoverableAuthentication, Passkey as WebauthnPasskey, PublicKeyCredential};
 
-use super::password_confirmations;
+use super::sessions;
 use crate::config::passkeys::relying_party;
 use crate::models::{Passkey, User};
 use crate::support::passkeys::{Ceremony, digest};
@@ -29,7 +29,8 @@ pub async fn create(session: Session) -> laravel::Result<Response> {
 pub async fn store(auth: Auth<User>, session: Session, Valid(input): Valid<Assertion>) -> laravel::Result<Response> {
     let party = relying_party()?;
     let state: DiscoverableAuthentication = Ceremony::Login.take(&session, None).await?;
-    let credential = serde_json::from_value::<PublicKeyCredential>(input.credential).map_err(|_| invalid_assertion())?;
+    let credential =
+        serde_json::from_value::<PublicKeyCredential>(input.credential).map_err(|_| invalid_assertion())?;
     let (handle, id) = party
         .identify_discoverable_authentication(&credential)
         .map_err(|_| invalid_assertion())?;
@@ -63,7 +64,7 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(input): Valid<Asser
     }
 
     auth.login(&user).await?;
-    password_confirmations::record(&session, &user);
+    sessions::record_sign_in(&session, &user).await;
     Ok(Json(user).with_header("cache-control", "no-store"))
 }
 

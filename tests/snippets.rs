@@ -1,9 +1,10 @@
 use app::models::User;
 use laravel::testing::prelude::*;
 
-#[laravel::test]
+#[laravel::test(app = with_default_theme)]
 async fn snippets_are_private_until_shared(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
+    let other_user = User::factory().create().await?;
     let content = "\n \tconst name: string = '<b>snippet</b>';\r\n  \n";
     let snippet = app
         .post("/api/snippets")
@@ -18,15 +19,29 @@ async fn snippets_are_private_until_shared(app: Application) -> laravel::Result<
         .assert_json_path("language", "typescript")
         .assert_json_path("is_public", false)
         .assert_json_path("url", json!(null))
+        .assert_json_path("raw_url", json!(null))
         .assert_json_path("content", content)
         .json();
     let identifier = snippet["identifier"].as_str().unwrap();
     let api_path = format!("/api/snippets/{}", snippet["id"]);
     let share_path = format!("/s/{identifier}");
     let raw_path = format!("{share_path}/raw");
+    let preview_url = snippet["preview_url"].as_str().unwrap();
+    assert!(preview_url.ends_with(&share_path));
 
     app.get(&share_path).await.assert_not_found();
+    app.get(&share_path).acting_as(&other_user).await.assert_not_found();
     app.get(&raw_path).await.assert_not_found();
+    app.get(&raw_path).acting_as(&owner).await.assert_not_found();
+    app.get(&share_path)
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_header("cache-control", "no-store")
+        .assert_see_html("<span class=\"badge\">Private</span>")
+        .assert_see_html("data-theme=\"Catppuccin Macchiato\"")
+        .assert_dont_see("Copy link")
+        .assert_dont_see("View raw source");
 
     app.patch(&api_path)
         .acting_as(&owner)
@@ -34,20 +49,38 @@ async fn snippets_are_private_until_shared(app: Application) -> laravel::Result<
         .await
         .assert_ok()
         .assert_json_path("is_public", true)
+        .assert_json_path("url", preview_url)
         .assert_json_path("content", content);
 
     app.get(&share_path)
         .await
         .assert_ok()
         .assert_header("cache-control", "no-store")
+        .assert_see_html("<span class=\"badge\">Public</span>")
+        .assert_see_html("commandfor=\"snippet-link\"")
+        .assert_see_html(&format!("value=\"{preview_url}\""))
+        .assert_see_html("<script defer src=\"/s/assets/copy.js\"></script>")
+        .assert_see_html("data-theme=\"Catppuccin Macchiato\"")
         .assert_see_html("<span style=")
         .assert_see_html("&lt;b&gt;Example")
         .assert_dont_see_html("<b>Example</b>")
         .assert_dont_see_html("<b>snippet</b>");
 
+    app.get("/s/assets/copy.js")
+        .await
+        .assert_ok()
+        .assert_header("content-type", "text/javascript; charset=utf-8");
+
     let raw = app.get(&raw_path).await;
-    raw.assert_ok().assert_header("content-type", "text/plain; charset=utf-8");
+    raw.assert_ok()
+        .assert_header("content-type", "text/plain; charset=utf-8");
     assert_eq!(raw.text(), content);
+
+    app.get(format!("{share_path}?theme=Dracula"))
+        .await
+        .assert_ok()
+        .assert_see_html("data-theme=\"Catppuccin Macchiato\"");
+    app.get("/snippet-themes").await.assert_not_found();
 
     app.patch(&api_path)
         .acting_as(&owner)
@@ -60,13 +93,22 @@ async fn snippets_are_private_until_shared(app: Application) -> laravel::Result<
     Ok(())
 }
 
+fn with_default_theme() -> Application {
+    app::testing::configure()
+        .with_env("RUSTBUCKET_SNIPPET_THEME", "")
+        .create()
+}
+
 #[laravel::test]
 async fn only_the_owner_can_manage_a_snippet(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let other_user = User::factory().create().await?;
     let input = json!({ "title": "Notes", "content": "Notes for another day" });
 
-    app.post("/api/snippets").json(input.clone()).await.assert_unauthorized();
+    app.post("/api/snippets")
+        .json(input.clone())
+        .await
+        .assert_unauthorized();
 
     let created = app
         .post("/api/snippets")
@@ -96,6 +138,7 @@ async fn only_the_owner_can_manage_a_snippet(app: Application) -> laravel::Resul
         .await
         .assert_ok()
         .assert_json_path("data.0.title", "Notes")
+        .assert_json_path("data.0.preview_url", created["preview_url"].clone())
         .assert_json_missing_path("data.0.content");
 
     app.delete(&path).acting_as(&owner).await.assert_no_content();
@@ -118,7 +161,12 @@ async fn snippets_validate_language_and_source(app: Application) -> laravel::Res
         .assert_unprocessable()
         .assert_invalid(&["language", "content"]);
 
-    let catalog = app.get("/api/snippets/languages").acting_as(&owner).await.assert_ok().json();
+    let catalog = app
+        .get("/api/snippets/languages")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .json();
     let languages = catalog.as_array().unwrap();
     for token in ["rust", "typescript", "svelte", "text"] {
         assert!(languages.iter().any(|language| language["token"] == token));

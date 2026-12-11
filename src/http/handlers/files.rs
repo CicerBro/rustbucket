@@ -9,6 +9,7 @@ use tokio_util::io::ReaderStream;
 
 use crate::actions::files::{self, FileResource, NewStoredFile};
 use crate::models::{Folder, StoredFile, Tag, User};
+use crate::support::file_categories::{FileCategory, PreviewKind};
 
 #[laravel::query]
 pub struct FileFilters {
@@ -16,6 +17,7 @@ pub struct FileFilters {
     q: Option<String>,
     #[validate(max_length(255))]
     mime_type: Option<String>,
+    category: Option<FileCategory>,
     folder_id: Option<u64>,
     tag_id: Option<u64>,
     #[default = 30]
@@ -29,6 +31,7 @@ pub struct UploadFile {
     #[validate(required, file)]
     file: UploadedFile,
     is_public: Option<bool>,
+    folder_id: Option<u64>,
 }
 
 #[laravel::input(fills = StoredFile)]
@@ -50,6 +53,9 @@ pub async fn index(
     if let Some(mime_type) = filters.mime_type {
         query = query.filter(StoredFile::mime_type.eq(mime_type));
     }
+    if let Some(category) = filters.category {
+        query = query.filter(category.condition(StoredFile::mime_type, StoredFile::name));
+    }
     if let Some(folder_id) = filters.folder_id {
         query = query.has_where(StoredFile::folders, Folder::id.eq(folder_id));
     }
@@ -57,16 +63,24 @@ pub async fn index(
         query = query.has_where(StoredFile::tags, Tag::id.eq(tag_id));
     }
 
-    let page = query.order_by(StoredFile::id.desc()).paginate(filters.per_page).await?;
+    let page = query
+        .with(StoredFile::tags)
+        .order_by(StoredFile::id.desc())
+        .paginate(filters.per_page)
+        .await?;
     Ok(Json(page.with_query_string().map(FileResource::from)))
 }
 
-pub async fn store(Authenticated(owner): Authenticated<User>, Valid(input): Valid<UploadFile>) -> laravel::Result<Created<FileResource>> {
+pub async fn store(
+    Authenticated(owner): Authenticated<User>,
+    Valid(input): Valid<UploadFile>,
+) -> laravel::Result<Created<FileResource>> {
     let upload = NewStoredFile {
         name: input.file.client_name(),
         mime_type: input.file.content_type(),
         size: input.file.size(),
         is_public: input.is_public.unwrap_or(true),
+        folder_id: input.folder_id,
         identifier: files::new_identifier(),
     };
     let contents = tokio::fs::File::open(input.file.path()).await?;
@@ -74,8 +88,12 @@ pub async fn store(Authenticated(owner): Authenticated<User>, Valid(input): Vali
     Ok(Created(file.into()))
 }
 
-pub async fn show(Authenticated(owner): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Json<FileResource>> {
-    let file = StoredFile::available_or_fail(&owner, id).await?;
+pub async fn show(
+    Authenticated(owner): Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Json<FileResource>> {
+    let mut file = StoredFile::available_or_fail(&owner, id).await?;
+    file.load(StoredFile::tags).await?;
     Ok(Json(file.into()))
 }
 
@@ -105,20 +123,21 @@ pub async fn download(Authenticated(owner): Authenticated<User>, Params(id): Par
 
 pub async fn shared(Params(identifier): Params<String>) -> laravel::Result<Response> {
     let file = StoredFile::query()
-        .filter(StoredFile::identifier.eq(identifier) & StoredFile::is_public.eq(true) & StoredFile::is_deleting.eq(false))
+        .filter(
+            StoredFile::identifier.eq(identifier) & StoredFile::is_public.eq(true) & StoredFile::is_deleting.eq(false),
+        )
         .first_or_fail()
         .await?;
-    serve(&file, true)
+    let inline = matches!(
+        PreviewKind::for_mime_type(&file.mime_type),
+        Some(PreviewKind::Image | PreviewKind::Video | PreviewKind::Audio)
+    );
+    serve(&file, inline)
 }
 
-fn serve(file: &StoredFile, inline: bool) -> laravel::Result<Response> {
+pub(super) fn serve(file: &StoredFile, inline: bool) -> laravel::Result<Response> {
     let disk = storage::disk("vault")?;
-    let safe_inline = matches!(
-        file.mime_type.as_str(),
-        "image/avif" | "image/bmp" | "image/gif" | "image/jpeg" | "image/png" | "image/webp"
-    ) || file.mime_type.starts_with("audio/")
-        || file.mime_type.starts_with("video/");
-    let response = if inline && safe_inline {
+    let response = if inline {
         disk.response(&file.storage_path())?
     } else {
         disk.download(&file.storage_path())?

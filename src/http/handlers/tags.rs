@@ -25,8 +25,15 @@ pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<
     Ok(Json(tags))
 }
 
-pub async fn store(Authenticated(user): Authenticated<User>, Valid(input): Valid<TagName>) -> laravel::Result<Created<Tag>> {
-    let tag = create!(Tag { user_id: user.id, ..input }).await;
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(input): Valid<TagName>,
+) -> laravel::Result<Created<Tag>> {
+    let tag = create!(Tag {
+        user_id: user.id,
+        ..input
+    })
+    .await;
     if tag.as_ref().is_err_and(db::is_unique_violation) {
         invalid!(name => "You already have a tag with this name.");
     }

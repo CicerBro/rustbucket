@@ -13,6 +13,7 @@ pub struct NewUpload {
     #[validate(required, min_value(1))]
     size: u64,
     is_public: Option<bool>,
+    folder_id: Option<u64>,
 }
 
 #[laravel::input]
@@ -26,12 +27,22 @@ pub async fn store(
     Authenticated(user): Authenticated<User>,
     Valid(input): Valid<NewUpload>,
 ) -> laravel::Result<(StatusCode, Json<UploadStatus>)> {
-    let upload = chunk_uploads::start(&user, &input.name, input.size, input.is_public.unwrap_or(true)).await?;
+    let upload = chunk_uploads::start(
+        &user,
+        &input.name,
+        input.size,
+        input.is_public.unwrap_or(true),
+        input.folder_id,
+    )
+    .await?;
 
     Ok((StatusCode::CREATED, Json(upload)))
 }
 
-pub async fn show(Authenticated(user): Authenticated<User>, Params(identifier): Params<String>) -> laravel::Result<Json<UploadStatus>> {
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(identifier): Params<String>,
+) -> laravel::Result<Json<UploadStatus>> {
     Ok(Json(chunk_uploads::status(&user, &identifier).await?))
 }
 
@@ -45,13 +56,19 @@ pub async fn update_chunk(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn complete(Authenticated(user): Authenticated<User>, Params(identifier): Params<String>) -> laravel::Result<Json<FileResource>> {
+pub async fn complete(
+    Authenticated(user): Authenticated<User>,
+    Params(identifier): Params<String>,
+) -> laravel::Result<Json<FileResource>> {
     let file = chunk_uploads::complete(&user, &identifier).await?;
 
     Ok(Json(FileResource::from(file)))
 }
 
-pub async fn destroy(Authenticated(user): Authenticated<User>, Params(identifier): Params<String>) -> laravel::Result<StatusCode> {
+pub async fn destroy(
+    Authenticated(user): Authenticated<User>,
+    Params(identifier): Params<String>,
+) -> laravel::Result<StatusCode> {
     chunk_uploads::cancel(&user, &identifier).await?;
 
     Ok(StatusCode::NO_CONTENT)

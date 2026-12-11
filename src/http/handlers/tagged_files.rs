@@ -6,7 +6,10 @@ use laravel::prelude::*;
 use crate::actions::files::FileResource;
 use crate::models::{StoredFile, Tag, User};
 
-pub async fn index(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Json<Paginator<FileResource>>> {
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Json<Paginator<FileResource>>> {
     let tag = Tag::owned_or_fail(&user, id).await?;
     let files = tag
         .files()
@@ -19,7 +22,10 @@ pub async fn index(Authenticated(user): Authenticated<User>, Params(id): Params<
     Ok(Json(files.map(FileResource::from)))
 }
 
-pub async fn store(Authenticated(user): Authenticated<User>, Params((tag_id, file_id)): Params<(u64, u64)>) -> laravel::Result<NoContent> {
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Params((tag_id, file_id)): Params<(u64, u64)>,
+) -> laravel::Result<NoContent> {
     let tag = Tag::owned_or_fail(&user, tag_id).await?;
     let file = StoredFile::available_or_fail(&user, file_id).await?;
 

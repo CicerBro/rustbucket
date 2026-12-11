@@ -1,31 +1,55 @@
 import { router, usePage } from '@inertiajs/react';
-import { Archive, ChartNoAxesColumn, LogOut, Settings, Shield, Users } from 'lucide-react';
+import {
+    BookOpen,
+    ChartNoAxesColumn,
+    Code,
+    Files,
+    Folder,
+    Images,
+    Inbox,
+    Link2,
+    LogOut,
+    Settings,
+    Shield,
+    Users,
+} from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import { Brand } from '@/components/brand';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ButtonLink } from '@/components/button-link';
-import { Button } from '@/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { requestJson } from '@/lib/api';
 import type { AuthProps } from '@/lib/auth';
 
-const personalLinks = [
-    { href: '/dashboard', label: 'Overview', icon: ChartNoAxesColumn },
-    { href: '/dashboard/library', label: 'Library', icon: Archive },
-    { href: '/settings', label: 'Settings', icon: Settings },
-];
+const workspace = {
+    label: 'Workspace',
+    links: [
+        { href: '/dashboard', label: 'Overview', icon: ChartNoAxesColumn },
+        { href: '/dashboard/files', label: 'Files', icon: Files },
+        { href: '/dashboard/gallery', label: 'Gallery', icon: Images },
+        { href: '/dashboard/folders', label: 'Folders', icon: Folder },
+        { href: '/dashboard/snippets', label: 'Snippets', icon: Code },
+        { href: '/dashboard/short-links', label: 'Short links', icon: Link2 },
+        { href: '/settings', label: 'Account settings', icon: Settings },
+    ],
+};
 
-const adminLinks = [
-    { href: '/admin', label: 'Overview', icon: Shield },
-    { href: '/admin/settings', label: 'Users & settings', icon: Users },
-];
+const administration = {
+    label: 'Administration',
+    links: [
+        { href: '/admin', label: 'Admin overview', icon: Shield },
+        { href: '/admin/quarantine', label: 'Quarantine', icon: Inbox },
+        { href: '/admin/users', label: 'Users', icon: Users },
+        { href: '/admin/settings', label: 'Settings', icon: Settings },
+    ],
+};
 
 export default function AppLayout({ children }: { children: ReactNode }) {
     const { props, url } = usePage<AuthProps>();
     const user = props.auth.user;
     const path = url.split('?')[0];
-    const isAdminArea = path === '/admin' || path.startsWith('/admin/');
-    const links = isAdminArea ? adminLinks : personalLinks;
+    const groups = user?.is_admin ? [workspace, administration] : [workspace];
     const [signingOut, setSigningOut] = useState(false);
     const [error, setError] = useState('');
 
@@ -44,44 +68,53 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
     return (
         <div className="min-h-dvh">
-            <header className="border-b bg-card">
-                <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-5 py-4 sm:px-8">
+            <header className="border-b bg-sidebar">
+                <div className="mx-auto flex max-w-[90rem] items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
                     <Brand />
-                    <div className="flex items-center gap-2">
-                        {user?.is_admin && (
-                            <ButtonLink variant="outline" href={isAdminArea ? '/dashboard' : '/admin'}>
-                                {isAdminArea ? 'My workspace' : 'Admin'}
+                    <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+                        {user && (
+                            <ButtonLink href="/settings" variant="ghost" className="hidden max-w-56 min-w-0 sm:flex">
+                                <span className="truncate">{user.name}</span>
                             </ButtonLink>
                         )}
-                        <Button variant="ghost" disabled={signingOut} onClick={() => void signOut()}>
+                        <Button variant="outline" disabled={signingOut} onClick={() => void signOut()}>
                             <LogOut data-icon="inline-start" />
                             Sign out
                         </Button>
                     </div>
                 </div>
             </header>
-            <div className="mx-auto grid max-w-7xl gap-6 px-5 py-6 sm:px-8 lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-9 lg:py-9">
-                <aside className="flex min-w-0 flex-col gap-3">
-                    <p className="px-2.5 text-xs font-medium text-muted-foreground">
-                        {isAdminArea ? 'Administration' : 'My workspace'}
-                    </p>
-                    <nav
-                        aria-label={isAdminArea ? 'Administration' : 'My workspace'}
-                        className="flex flex-wrap gap-1 lg:flex-col"
+            <div className="mx-auto grid max-w-[90rem] gap-6 px-5 py-6 sm:px-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-9 lg:py-8">
+                <aside className="flex min-w-0 flex-col gap-5 rounded-xl border border-sidebar-border bg-sidebar p-3 text-sidebar-foreground lg:sticky lg:top-8 lg:self-start">
+                    {groups.map(({ label, links }) => (
+                        <nav key={label} aria-label={label} className="flex flex-col gap-2.5">
+                            <p className="px-2.5 text-xs font-medium text-muted-foreground">{label}</p>
+                            <div className="flex flex-wrap gap-1 lg:flex-col">
+                                {links.map(({ href, label, icon: Icon }) => (
+                                    <ButtonLink
+                                        key={href}
+                                        variant={path === href ? 'secondary' : 'ghost'}
+                                        href={href}
+                                        aria-current={path === href ? 'page' : undefined}
+                                        className="justify-start"
+                                    >
+                                        <Icon data-icon="inline-start" />
+                                        {label}
+                                    </ButtonLink>
+                                ))}
+                            </div>
+                        </nav>
+                    ))}
+                    <a
+                        href="/docs"
+                        className={buttonVariants({
+                            variant: 'ghost',
+                            className: 'self-start justify-start lg:self-stretch',
+                        })}
                     >
-                        {links.map(({ href, label, icon: Icon }) => (
-                            <ButtonLink
-                                key={href}
-                                variant={path === href ? 'secondary' : 'ghost'}
-                                href={href}
-                                aria-current={path === href ? 'page' : undefined}
-                                className="justify-start"
-                            >
-                                <Icon data-icon="inline-start" />
-                                {label}
-                            </ButtonLink>
-                        ))}
-                    </nav>
+                        <BookOpen data-icon="inline-start" />
+                        API reference
+                    </a>
                 </aside>
                 <main id="main-content" className="flex min-w-0 flex-col gap-6">
                     {error && (

@@ -24,7 +24,8 @@ pub async fn show() -> Response {
 }
 
 pub async fn specification() -> Response {
-    Response::new(include_str!("../../../resources/docs/openapi.yaml")).with_header("content-type", "application/yaml; charset=utf-8")
+    Response::new(include_str!("../../../resources/docs/openapi.yaml"))
+        .with_header("content-type", "application/yaml; charset=utf-8")
 }
 
 pub async fn script(request: Request) -> Response {
@@ -47,7 +48,9 @@ pub async fn script(request: Request) -> Response {
 fn accepts_gzip(encodings: &str) -> bool {
     encodings.split(',').any(|encoding| {
         let mut parts = encoding.trim().split(';');
-        parts.next().is_some_and(|name| name.trim().eq_ignore_ascii_case("gzip"))
+        parts
+            .next()
+            .is_some_and(|name| name.trim().eq_ignore_ascii_case("gzip"))
             && parts
                 .find_map(|parameter| parameter.trim().strip_prefix("q="))
                 .is_none_or(|quality| quality.parse::<f32>().is_ok_and(|quality| quality > 0.0))

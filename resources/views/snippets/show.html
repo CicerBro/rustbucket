@@ -1,23 +1,23 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
-    <title>{{ title }} · Rustbucket</title>
-    <style>
-        main { max-width: 90rem; margin-inline: auto; padding: 1rem; }
-        .brand { display: inline-flex; align-items: center; gap: .65rem; color: inherit; font-weight: 700; text-decoration: none; }
-        h1 { overflow-wrap: anywhere; }
-        pre { overflow: auto; background-color: #2b303b; color: #c0c5ce; padding: 1rem; }
-    </style>
-</head>
-<body>
-    <main>
-        <a class="brand" href="/"><img src="/favicon.svg" alt="" width="24" height="24"> Rustbucket</a>
-        <h1 id="snippet-title">{{ title }}</h1>
-        <p><a href="/s/{{ identifier }}/raw">View raw source</a></p>
-        <pre tabindex="0" role="region" aria-labelledby="snippet-title"><code>{% if highlighted is defined %}{{ highlighted }}{% else %}{{ content }}{% endif %}</code></pre>
-    </main>
-</body>
-</html>
+{% extends "snippets::layout" %}
+{% block title %}{{ title }}{% endblock %}
+{% block scripts %}{% if is_public %}<script defer src="/s/assets/copy.js"></script>{% endif %}{% endblock %}
+{% block content %}
+    <header class="page-heading">
+        <div>
+            <h1 id="snippet-title">{{ title }}</h1>
+            <p class="snippet-meta">
+                <span>{{ language_name }} · {{ line_count }} {% if line_count == 1 %}line{% else %}lines{% endif %}</span>
+                <span class="badge">{% if is_public %}Public{% else %}Private{% endif %}</span>
+                {% if is_public %}
+                    <button class="action" id="copy-snippet-link" type="button" command="--copy" commandfor="snippet-link" hidden>Copy link</button>
+                    <span class="copy-status" id="copy-snippet-status" role="status"></span>
+                {% endif %}
+            </p>
+            {% if is_public %}
+                <input class="copy-url" id="snippet-link" type="url" aria-label="Snippet link" value="{{ share_url }}" readonly hidden>
+            {% endif %}
+        </div>
+        {% if is_public %}<a class="action" href="/s/{{ identifier }}/raw">View raw source</a>{% endif %}
+    </header>
+    <pre class="snippet" tabindex="0" role="region" aria-labelledby="snippet-title" data-theme="{{ theme }}" style="--syntax-fg: {{ palette.foreground }}; --syntax-bg: {{ palette.background }}"><code>{% if highlighted is defined %}{{ highlighted }}{% else %}{{ content }}{% endif %}</code></pre>
+{% endblock %}

@@ -1,10 +1,12 @@
 use laravel::db;
 use laravel::hash::Password;
+use laravel::http::{IntoResponse, NoContent};
+use laravel::inertia::{self, props};
 use laravel::model::{create, update};
-use laravel::pagination::Paginator;
 use laravel::prelude::*;
 use laravel::validation::{Sometimes, invalid};
 
+use crate::actions::account_deletion;
 use crate::models::User;
 
 #[laravel::query]
@@ -39,7 +41,15 @@ pub struct UpdateUser {
     quota_bytes: Sometimes<Option<i64>>,
 }
 
-pub async fn index(Query(filters): Query<UserFilters>) -> laravel::Result<Json<Paginator<User>>> {
+pub async fn index(Query(filters): Query<UserFilters>, request: Request) -> laravel::Result<Response> {
+    if request.header("X-Inertia") == Some("true")
+        || request.prefers(&["application/json", "text/html"]) == Some("text/html")
+    {
+        return Ok(inertia::render("Admin/Users", props! {})
+            .with_header("cache-control", "private, no-store")
+            .into_response());
+    }
+
     let mut users = User::query();
     if let Some(search) = filters.search {
         users = users.filter(User::name.contains(&search) | User::email.contains(&search));
@@ -51,7 +61,7 @@ pub async fn index(Query(filters): Query<UserFilters>) -> laravel::Result<Json<P
         .await?
         .with_query_string();
 
-    Ok(Json(users))
+    Ok(Json(users).with_header("cache-control", "private, no-store"))
 }
 
 pub async fn store(Valid(input): Valid<NewUser>) -> laravel::Result<(StatusCode, Json<User>)> {
@@ -73,4 +83,9 @@ pub async fn update(Params(id): Params<u64>, Valid(input): Valid<UpdateUser>) ->
     update!(user { ..input }).await?;
 
     Ok(Json(user))
+}
+
+pub async fn destroy(Params(id): Params<u64>) -> laravel::Result<NoContent> {
+    account_deletion::destroy(id).await?;
+    Ok(NoContent)
 }

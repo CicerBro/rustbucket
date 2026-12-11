@@ -43,7 +43,7 @@ tags:
     - name: API keys
       description: Issue and revoke credentials for API clients.
     - name: Administration
-      description: Manage accounts and storage quotas as an administrator.
+      description: Manage accounts, uploads awaiting review, and storage quotas as an administrator.
     - name: Instance
       description: Check service health and version.
 paths:
@@ -57,6 +57,10 @@ paths:
                 - { $ref: '#/components/parameters/PerPage' }
                 - { name: q, in: query, schema: { type: string }, description: Search filenames }
                 - { name: mime_type, in: query, schema: { type: string }, description: Filter by exact media type }
+                - name: category
+                  in: query
+                  description: Filter by file category. Omit to include all categories.
+                  schema: { type: string, enum: [images, video, audio, docs, other] }
                 - { name: folder_id, in: query, schema: { type: integer } }
                 - { name: tag_id, in: query, schema: { type: integer } }
             responses:
@@ -85,6 +89,8 @@ paths:
                             properties:
                                 file: { type: string, format: binary }
                                 is_public: { type: boolean, default: true }
+                                folder_id:
+                                    { type: integer, minimum: 1, description: Optional folder owned by the account }
             responses:
                 '201':
                     description: File stored
@@ -176,6 +182,8 @@ paths:
                                 name: { type: string, maxLength: 255 }
                                 size: { type: integer, minimum: 1, description: Full length in bytes }
                                 is_public: { type: boolean, default: true }
+                                folder_id:
+                                    { type: integer, minimum: 1, description: Optional folder owned by the account }
             responses:
                 '201': { $ref: '#/components/responses/UploadStatus' }
                 '422': { $ref: '#/components/responses/Invalid' }
@@ -235,6 +243,7 @@ paths:
                             schema: { $ref: '#/components/schemas/File' }
                 '404': { $ref: '#/components/responses/NotFound' }
                 '409': { description: Some chunks are missing }
+                '422': { description: Destination folder unavailable or storage quota exceeded }
                 '423': { description: Another operation currently holds the upload lock }
                 '503': { description: File assembly timed out and can be retried }
     /api/folders:
@@ -288,6 +297,23 @@ paths:
             responses:
                 '200': { description: Page of file metadata }
                 '404': { $ref: '#/components/responses/NotFound' }
+    /api/folders/{folder}/archive:
+        parameters: [{ $ref: '#/components/parameters/FolderId' }]
+        get:
+            operationId: downloadFolderArchive
+            tags: [Folders]
+            summary: Download a folder as a ZIP
+            description: Available to the folder owner when enabled. Each archive supports up to 1000 files and 512 MiB of file data.
+            responses:
+                '200':
+                    description: ZIP attachment
+                    content:
+                        application/zip:
+                            schema: { type: string, format: binary }
+                '403': { description: Folder ZIP downloads are disabled }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '422': { description: The folder exceeds the archive limits }
+                '503': { description: All archive slots are in use }
     /api/folders/{folder}/files/{file}:
         parameters:
             - { $ref: '#/components/parameters/FolderId' }
@@ -551,11 +577,18 @@ paths:
         parameters: [{ $ref: '#/components/parameters/Identifier' }]
         get:
             operationId: getSharedSnippet
-            security: []
+            security:
+                - {}
+                - session: []
             tags: [Shared content]
             summary: Read a syntax-highlighted snippet
+            description: Private snippets are accessible to their owners through a signed-in browser session.
             responses:
-                '200': { description: HTML page with the highlighted source }
+                '200':
+                    description: HTML page with the highlighted source and its visibility
+                    content:
+                        text/html:
+                            schema: { type: string }
                 '404': { $ref: '#/components/responses/NotFound' }
     /s/{identifier}/raw:
         parameters: [{ $ref: '#/components/parameters/Identifier' }]
@@ -563,7 +596,7 @@ paths:
             operationId: getRawSnippet
             security: []
             tags: [Shared content]
-            summary: Get a snippet as plain text
+            summary: Get a public snippet as plain text
             responses:
                 '200':
                     description: Source text
@@ -596,6 +629,52 @@ paths:
                     headers:
                         Location: { schema: { type: string, format: uri } }
                 '404': { $ref: '#/components/responses/NotFound' }
+    /register:
+        post:
+            operationId: register
+            security: []
+            tags: [Sessions]
+            summary: Create an account and sign in
+            description: Available when registration is open. Requires a CSRF token from the same origin.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [name, email, password]
+                            properties:
+                                name: { type: string }
+                                email: { type: string, format: email }
+                                password: { type: string, format: password, minLength: 12 }
+            responses:
+                '201': { description: Account details and a new session cookie }
+                '404': { description: Registration is closed }
+                '422': { $ref: '#/components/responses/Invalid' }
+                '429': { description: Too many registration attempts }
+    /uploads/guest:
+        post:
+            operationId: submitGuestUpload
+            security: []
+            tags: [Files]
+            summary: Submit a file for administrator review
+            description: Available when guest uploads are enabled. Requires a CSRF token from the same origin. The maximum file size is 16 MiB.
+            requestBody:
+                required: true
+                content:
+                    multipart/form-data:
+                        schema:
+                            type: object
+                            required: [file]
+                            properties:
+                                file: { type: string, format: binary }
+            responses:
+                '201': { description: The file is pending review }
+                '404': { description: Guest uploads are disabled }
+                '413': { description: Request exceeds the upload limit }
+                '422': { $ref: '#/components/responses/Invalid' }
+                '429': { description: Too many upload attempts }
+                '503': { description: The quarantine is full }
     /login:
         post:
             operationId: login
@@ -632,6 +711,26 @@ paths:
             responses:
                 '200': { description: Account details }
                 '401': { $ref: '#/components/responses/Unauthorized' }
+        patch:
+            operationId: updateProfile
+            security: [session: []]
+            tags: [Sessions]
+            summary: Update the signed-in user's name or email address
+            description: Changing the email address requires recent account confirmation and clears its verification status.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            properties:
+                                name: { type: string, maxLength: 255 }
+                                email: { type: string, format: email, maxLength: 254 }
+            responses:
+                '200': { description: Updated account details }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '422': { $ref: '#/components/responses/Invalid' }
+                '423': { description: Recent account confirmation required }
     /user/password-confirmation:
         post:
             operationId: confirmPassword
@@ -769,6 +868,7 @@ paths:
             security: [session: []]
             tags: [Administration]
             summary: List users as an administrator
+            description: Send an Accept header of application/json to request the account list.
             parameters:
                 - { $ref: '#/components/parameters/Page' }
                 - { $ref: '#/components/parameters/PerPage' }
@@ -822,6 +922,70 @@ paths:
                 '403': { description: Administrator access required }
                 '404': { $ref: '#/components/responses/NotFound' }
                 '422': { $ref: '#/components/responses/Invalid' }
+        delete:
+            operationId: deleteUser
+            security: [session: []]
+            tags: [Administration]
+            summary: Delete a regular user and their library
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '403': { description: Administrator access required or the target is an administrator }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /admin/quarantine/items:
+        get:
+            operationId: listQuarantinedUploads
+            security: [session: []]
+            tags: [Administration]
+            summary: List guest uploads awaiting review
+            parameters:
+                - { $ref: '#/components/parameters/Page' }
+                - { name: q, in: query, schema: { type: string }, description: Search filenames }
+                - { name: category, in: query, schema: { type: string, enum: [images, video, audio, docs, other] } }
+            responses:
+                '200': { description: Page of quarantined file metadata }
+                '403': { description: Administrator access required }
+    /admin/quarantine/{id}/download:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        get:
+            operationId: downloadQuarantinedUpload
+            security: [session: []]
+            tags: [Administration]
+            summary: Download a quarantined file for inspection
+            responses:
+                '200':
+                    description: File attachment
+                    content:
+                        application/octet-stream:
+                            schema: { type: string, format: binary }
+                '403': { description: Administrator access required }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /admin/quarantine/{id}/approval:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        post:
+            operationId: approveQuarantinedUpload
+            security: [session: []]
+            tags: [Administration]
+            summary: Add a quarantined file privately to your library
+            responses:
+                '201':
+                    description: File added to the reviewing administrator’s library
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/File' }
+                '403': { description: Administrator access required }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /admin/quarantine/{id}:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        delete:
+            operationId: rejectQuarantinedUpload
+            security: [session: []]
+            tags: [Administration]
+            summary: Reject and delete a quarantined file
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '403': { description: Administrator access required }
+                '404': { $ref: '#/components/responses/NotFound' }
     /api/version:
         get:
             operationId: getApiVersion
@@ -917,11 +1081,23 @@ components:
                 identifier: { type: string }
                 name: { type: string }
                 mime_type: { type: string }
+                preview_kind: { type: [string, 'null'], enum: [image, video, audio, pdf, null] }
                 size: { type: integer }
                 is_public: { type: boolean }
                 url: { type: [string, 'null'], format: uri }
                 created_at: { type: string, format: date-time }
                 updated_at: { type: string, format: date-time }
+                tags:
+                    type: array
+                    description: Tags assigned to this file, included when listing files or retrieving a single file.
+                    items:
+                        type: object
+                        properties:
+                            id: { type: integer }
+                            name: { type: string }
+                            user_id: { type: integer }
+                            created_at: { type: string, format: date-time }
+                            updated_at: { type: string, format: date-time }
         Upload:
             type: object
             properties:
@@ -930,6 +1106,7 @@ components:
                 size: { type: integer }
                 is_public: { type: boolean }
                 chunk_size: { type: integer }
+                folder_id: { type: [integer, 'null'], description: Destination folder, when specified }
                 chunk_count: { type: integer }
                 received_chunks: { type: array, items: { type: integer } }
                 expires_at: { type: string, format: date-time }
@@ -948,6 +1125,12 @@ components:
                   properties:
                       id: { type: integer }
                       identifier: { type: string }
+                      preview_url:
+                          {
+                              type: string,
+                              format: uri,
+                              description: Highlighted page. Private previews require the owner's browser session.,
+                          }
                       url: { type: [string, 'null'], format: uri }
                       raw_url: { type: [string, 'null'], format: uri }
                       created_at: { type: string, format: date-time }
