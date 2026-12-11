@@ -45,11 +45,6 @@ pub async fn script(request: Request) -> Response {
     }
 }
 
-pub async fn bootstrap() -> Response {
-    Response::new(include_str!("../../../resources/docs/reference.js"))
-        .with_header("content-type", "text/javascript; charset=utf-8")
-}
-
 fn accepts_gzip(encodings: &str) -> bool {
     encodings.split(',').any(|encoding| {
         let mut parts = encoding.trim().split(';');

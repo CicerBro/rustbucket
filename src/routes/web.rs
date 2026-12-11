@@ -10,7 +10,6 @@ pub fn routes(route: &mut Router) {
     route.get("/docs", documentation::show);
     route.get("/docs/openapi.yaml", documentation::specification);
     route.get("/docs/scalar.js", documentation::script);
-    route.get("/docs/reference.js", documentation::bootstrap);
 
     auth::routes(route);
     admin::routes(route);

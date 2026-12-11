@@ -6,6 +6,8 @@ async fn documentation_and_scalar_assets_are_served_from_the_application(app: Ap
         .await
         .assert_ok()
         .assert_see_html("src=\"/docs/scalar.js\"")
+        .assert_see_html("id=\"api-reference\"")
+        .assert_dont_see("/docs/reference.js")
         .assert_header("x-content-type-options", "nosniff");
     app.get("/docs/openapi.yaml")
         .await
