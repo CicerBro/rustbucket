@@ -25,4 +25,6 @@ pub mod short_links;
 pub mod snippets;
 pub mod tagged_files;
 pub mod tags;
+pub mod two_factor_authentication;
+pub mod two_factor_challenges;
 pub mod welcome;

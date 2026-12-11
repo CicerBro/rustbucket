@@ -5,9 +5,10 @@ use laravel::http::{IntoResponse, NoContent};
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::time::Timestamp;
-use laravel::validation::ValidRequest;
+use laravel::validation::{ValidRequest, invalid};
+use serde_json::json;
 
-use super::{dashboard, password_confirmations};
+use super::{dashboard, password_confirmations, two_factor_authentication, two_factor_challenges};
 use crate::config::passkeys::relying_party;
 use crate::models::User;
 
@@ -27,10 +28,41 @@ pub async fn create() -> Page {
 }
 
 pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Credentials>) -> laravel::Result<Response> {
-    let user = auth.attempt(&input.email, &input.password).await?;
-    record_sign_in(&session, &user).await;
+    two_factor_challenges::clear(&session);
+    let Some(user) = auth
+        .validate(&input.email, &input.password)
+        .await?
+        .filter(|user| !user.is_deleting)
+    else {
+        invalid!(email => "These credentials do not match our records.");
+    };
+    let inertia = input.request().header("X-Inertia") == Some("true");
+    if let Some(credential_id) = two_factor_authentication::active_id(user.id).await? {
+        two_factor_challenges::begin(&session, user.id, credential_id)?;
+        let response = if inertia {
+            Response::new(Redirect::to(two_factor_challenges::PATH))
+        } else {
+            Response::new((
+                StatusCode::ACCEPTED,
+                Json(json!({ "two_factor_required": true, "challenge_url": two_factor_challenges::PATH })),
+            ))
+        };
+        return Ok(response.with_header("cache-control", "no-store"));
+    }
 
-    if input.request().header("X-Inertia") == Some("true") {
+    finish(&auth, &session, user, inertia).await
+}
+
+pub(super) async fn finish(
+    auth: &Auth<User>,
+    session: &Session,
+    user: User,
+    inertia: bool,
+) -> laravel::Result<Response> {
+    auth.login(&user).await?;
+    record_sign_in(session, &user).await;
+
+    if inertia {
         return Ok(Response::new(Redirect::intended(dashboard::show, ())).with_header("cache-control", "no-store"));
     }
 
@@ -47,6 +79,7 @@ pub async fn destroy(auth: Auth<User>) -> laravel::Result<NoContent> {
 }
 
 pub(super) async fn record_sign_in(session: &Session, user: &User) {
+    two_factor_challenges::clear(session);
     password_confirmations::record(session, user);
     let signed_in_at = Timestamp::from(laravel::now());
 

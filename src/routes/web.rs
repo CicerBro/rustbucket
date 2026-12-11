@@ -5,7 +5,8 @@ use laravel::prelude::*;
 use crate::http::handlers::{
     admin_dashboard, admin_settings, admin_users, api_keys, collections, dashboard, documentation, file_pages, files,
     folder_archives, folder_shares, passkey_sessions, passkeys, password_confirmations, profiles, quarantine,
-    registrations, sessions, settings, short_links, snippets, welcome,
+    registrations, sessions, settings, short_links, snippets, two_factor_authentication, two_factor_challenges,
+    welcome,
 };
 use crate::http::middleware::authorize_admin;
 use crate::routes::api;
@@ -31,6 +32,10 @@ pub fn routes(route: &mut Router) {
         route
             .post("/login", sessions::store)
             .middleware(Throttle::per_minute(6).bucket("password-login"));
+        route.get("/two-factor-challenge", two_factor_challenges::create);
+        route
+            .post("/two-factor-challenge", two_factor_challenges::store)
+            .middleware(Throttle::per_minute(15).bucket("two-factor-challenge"));
         route
             .post("/login/passkey/options", passkey_sessions::create)
             .middleware(Throttle::per_minute(10).bucket("passkey-login-options"));
@@ -46,6 +51,19 @@ pub fn routes(route: &mut Router) {
         route
             .post("/user/password-confirmation", password_confirmations::store)
             .middleware(Throttle::per_minute(6).bucket("password-confirmation"));
+        route.get("/user/two-factor-authentication", two_factor_authentication::show);
+        route
+            .post("/user/two-factor-authentication", two_factor_authentication::store)
+            .middleware(Throttle::per_minute(6).bucket("two-factor-setup"));
+        route.post(
+            "/user/confirmed-two-factor-authentication",
+            two_factor_authentication::confirm,
+        );
+        route.delete("/user/two-factor-authentication", two_factor_authentication::destroy);
+        route.post(
+            "/user/two-factor-recovery-codes",
+            two_factor_authentication::regenerate_recovery_codes,
+        );
         route.get("/user/passkeys", passkeys::index);
         route
             .post("/user/passkeys/options", passkeys::create)

@@ -2,6 +2,7 @@ import { Head, usePage } from '@inertiajs/react';
 
 import { ProfileSettings } from '@/components/settings/profile-settings';
 import { SecuritySettings } from '@/components/settings/security-settings';
+import { TwoFactorSettings } from '@/components/settings/two-factor-settings';
 import AppLayout from '@/layouts/app-layout';
 import type { AuthProps } from '@/lib/auth';
 
@@ -23,6 +24,7 @@ export default function Settings() {
                     </p>
                 </header>
                 <ProfileSettings key={auth.user.id} user={auth.user} />
+                <TwoFactorSettings key={auth.user.id} />
                 <SecuritySettings passkeysEnabled={passkeys_enabled} />
             </div>
         </AppLayout>

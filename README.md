@@ -47,6 +47,8 @@ The upload response contains a shareable `url` by default. Supply `-F 'is_public
 
 Set `APP_URL` to the canonical origin used for share links and WebAuthn. Passkeys work on HTTPS domains and over HTTP on `localhost`. Start an enrollment after a password confirmation or a recent passkey sign-in. Registration and sign-in use a browser WebAuthn credential and a server-issued challenge.
 
+Enable two-factor authentication under Account settings. Scan the QR code with a TOTP authenticator, confirm the setup with its six-digit code, and save the single-use recovery codes. Password sign-in then asks for a current authenticator code or an unused recovery code. A registered passkey still signs you in directly.
+
 ## Storage and deployment
 
 ### Docker Compose

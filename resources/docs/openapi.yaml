@@ -40,6 +40,8 @@ tags:
       description: Start and end a browser session.
     - name: Passkeys
       description: Register WebAuthn passkeys and use them to sign in.
+    - name: Two-factor authentication
+      description: Pair an authenticator app and use its codes or single-use recovery codes during password sign-in.
     - name: API keys
       description: Issue and revoke credentials for API clients.
     - name: Administration
@@ -693,7 +695,28 @@ paths:
                                 password: { type: string, format: password }
             responses:
                 '200': { description: Account details and a new session cookie }
+                '202':
+                    description: Password accepted. Use the same session to complete the two-factor challenge.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                properties:
+                                    two_factor_required: { const: true }
+                                    challenge_url: { const: /two-factor-challenge }
                 '422': { $ref: '#/components/responses/Invalid' }
+    /two-factor-challenge:
+        post:
+            operationId: verifyTwoFactorChallenge
+            security: [session: []]
+            tags: [Two-factor authentication]
+            summary: Complete password sign-in with a second factor
+            description: Reuse the browser session and CSRF token from the password step. The pending challenge expires after five minutes.
+            requestBody: { $ref: '#/components/requestBodies/TwoFactorCode' }
+            responses:
+                '200': { description: Account details and an authenticated session cookie }
+                '422': { description: Invalid code or expired challenge }
+                '429': { description: Too many verification attempts }
     /logout:
         post:
             operationId: logout
@@ -749,6 +772,75 @@ paths:
             responses:
                 '204': { $ref: '#/components/responses/NoContent' }
                 '422': { $ref: '#/components/responses/Invalid' }
+    /user/two-factor-authentication:
+        get:
+            operationId: getTwoFactorStatus
+            security: [session: []]
+            tags: [Two-factor authentication]
+            summary: Get the status of two-factor authentication
+            responses:
+                '200':
+                    description: Setup status and number of unused recovery codes
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                properties:
+                                    enabled: { type: boolean }
+                                    recovery_codes_remaining: { type: integer, minimum: 0 }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+        post:
+            operationId: startTwoFactorSetup
+            security: [session: []]
+            tags: [Two-factor authentication]
+            summary: Start pairing an authenticator app
+            responses:
+                '200':
+                    description: Pending pairing secret and its authenticator URL
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                properties:
+                                    secret: { type: string }
+                                    provisioning_url: { type: string, format: uri }
+                '409': { description: Two-factor authentication is already enabled }
+                '423': { description: Recent account confirmation required }
+        delete:
+            operationId: disableTwoFactorAuthentication
+            security: [session: []]
+            tags: [Two-factor authentication]
+            summary: Disable two-factor authentication
+            requestBody: { $ref: '#/components/requestBodies/TwoFactorCode' }
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '422': { $ref: '#/components/responses/Invalid' }
+                '423': { description: Recent account confirmation required }
+                '429': { description: Too many verification attempts }
+    /user/confirmed-two-factor-authentication:
+        post:
+            operationId: confirmTwoFactorSetup
+            security: [session: []]
+            tags: [Two-factor authentication]
+            summary: Confirm pairing with a code from the authenticator app
+            requestBody: { $ref: '#/components/requestBodies/TwoFactorCode' }
+            responses:
+                '200': { $ref: '#/components/responses/TwoFactorRecoveryCodes' }
+                '422': { $ref: '#/components/responses/Invalid' }
+                '423': { description: Recent account confirmation required }
+                '429': { description: Too many verification attempts }
+    /user/two-factor-recovery-codes:
+        post:
+            operationId: replaceTwoFactorRecoveryCodes
+            security: [session: []]
+            tags: [Two-factor authentication]
+            summary: Replace the recovery codes
+            requestBody: { $ref: '#/components/requestBodies/TwoFactorCode' }
+            responses:
+                '200': { $ref: '#/components/responses/TwoFactorRecoveryCodes' }
+                '422': { $ref: '#/components/responses/Invalid' }
+                '423': { description: Recent account confirmation required }
+                '429': { description: Too many verification attempts }
     /login/passkey/options:
         post:
             operationId: startPasskeyLogin
@@ -1021,6 +1113,15 @@ components:
         Page: { name: page, in: query, schema: { type: integer, minimum: 1 } }
         PerPage: { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
     requestBodies:
+        TwoFactorCode:
+            required: true
+            content:
+                application/json:
+                    schema:
+                        type: object
+                        required: [code]
+                        properties:
+                            code: { type: string, maxLength: 128, writeOnly: true }
         Name:
             required: true
             content:
@@ -1044,6 +1145,14 @@ components:
         Unauthorized: { description: Authentication required or credential is invalid }
         NotFound: { description: Resource is unavailable }
         Invalid: { description: Validation failed }
+        TwoFactorRecoveryCodes:
+            description: One-time recovery codes. Save them when this response is received.
+            content:
+                application/json:
+                    schema:
+                        type: object
+                        properties:
+                            recovery_codes: { type: array, items: { type: string } }
         NoContent: { description: Operation succeeded }
         FileDownload:
             description: File contents

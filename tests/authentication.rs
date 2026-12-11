@@ -6,6 +6,7 @@ use passkey::client::{Client, DefaultClientData};
 use passkey::crypto::rust_crypto::RustCryptoBackend;
 use passkey::types::Passkey;
 use passkey::types::ctap2::{Aaguid, Ctap2Error};
+use totp_rs::Totp;
 
 #[laravel::test]
 async fn console_bootstraps_an_administrator_with_a_hashed_password(app: Application) -> laravel::Result<()> {
@@ -213,6 +214,8 @@ async fn a_passkey_challenge_is_session_bound_and_consumed_when_checked(app: App
 
 #[laravel::test(app = passkey_app)]
 async fn account_can_register_a_passkey_and_sign_in_without_a_password(app: Application) -> laravel::Result<()> {
+    let start = laravel::time::Timestamp::from_second(1_800_000_000).expect("valid test timestamp");
+    app.travel_to(start);
     let user = User::factory().create().await?;
     let session = login(&app, &user).await;
     let password_sign_in = User::find_or_fail(user.id)
@@ -248,6 +251,26 @@ async fn account_can_register_a_passkey_and_sign_in_without_a_password(app: Appl
         .await
         .assert_ok()
         .assert_json_path("0.id", id);
+
+    let setup = app
+        .post("/user/two-factor-authentication")
+        .with_cookies_from(&session)
+        .json(json!({}))
+        .await;
+    setup.assert_ok();
+    let payload = setup.json();
+    let totp = Totp::from_url(payload["provisioning_url"].as_str().expect("an authenticator URL"))
+        .expect("the setup URI can be imported by an authenticator");
+    app.post("/user/confirmed-two-factor-authentication")
+        .with_cookies_from(&session)
+        .json(json!({ "code": totp.generate(1_800_000_000).to_string() }))
+        .await
+        .assert_ok();
+    app.post("/login")
+        .json(json!({ "email": user.email, "password": "password" }))
+        .await
+        .assert_status(202)
+        .assert_guest();
 
     app.travel(1.minutes());
     let sign_in = app.post("/login/passkey/options").json(json!({})).await;

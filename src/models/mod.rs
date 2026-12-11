@@ -8,6 +8,7 @@ mod short_link;
 mod snippet;
 mod stored_file;
 mod tag;
+mod two_factor_credential;
 mod upload_session;
 mod user;
 
@@ -21,6 +22,7 @@ pub use short_link::{ShortLink, ShortLinkPolicy};
 pub use snippet::Snippet;
 pub use stored_file::{StoredFile, StoredFilePolicy};
 pub use tag::Tag;
+pub(crate) use two_factor_credential::TwoFactorCredential;
 pub(crate) use upload_session::UploadChunk;
 pub use upload_session::UploadSession;
 pub use user::{User, UserFactory, UserPolicy};
