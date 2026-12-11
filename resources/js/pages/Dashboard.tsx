@@ -5,6 +5,7 @@ import { type LibraryStats, LibraryStatCards } from '@/components/library-stat-c
 import { ButtonLink } from '@/components/button-link';
 import { FileOpen } from '@/components/library/file-open';
 import type { PreviewFile } from '@/components/library/items';
+import { VisibilityButton } from '@/components/library/visibility-button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import AppLayout from '@/layouts/app-layout';
@@ -55,6 +56,7 @@ export default function Dashboard({
                                         <TableHead className="w-full">File name</TableHead>
                                         <TableHead className="text-right">Size</TableHead>
                                         <TableHead className="hidden text-right sm:table-cell">Uploaded</TableHead>
+                                        <TableHead className="text-right">Visibility</TableHead>
                                     </TableRow>
                                 </TableHeader>
                                 <TableBody>
@@ -74,6 +76,19 @@ export default function Dashboard({
                                                 <time dateTime={file.created_at}>
                                                     {dates.format(new Date(file.created_at))}
                                                 </time>
+                                            </TableCell>
+                                            <TableCell className="text-right">
+                                                <VisibilityButton
+                                                    item={file}
+                                                    onChanged={() =>
+                                                        new Promise<void>((resolve) =>
+                                                            router.reload({
+                                                                only: ['stats', 'recent_files'],
+                                                                onFinish: () => resolve(),
+                                                            }),
+                                                        )
+                                                    }
+                                                />
                                             </TableCell>
                                         </TableRow>
                                     ))}

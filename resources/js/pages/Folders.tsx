@@ -15,6 +15,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 
 import { ButtonLink } from '@/components/button-link';
 import { FileOpen } from '@/components/library/file-open';
+import { VisibilityButton } from '@/components/library/visibility-button';
 import { errorMessage, type FileItem } from '@/components/library/items';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
@@ -321,6 +322,10 @@ function FolderFiles({
                                     <span className="shrink-0 text-xs text-muted-foreground">
                                         {formatBytes(file.size)}
                                     </span>
+                                    <VisibilityButton
+                                        item={file}
+                                        onChanged={() => setVersion((previous) => previous + 1)}
+                                    />
                                     <Button
                                         variant="ghost"
                                         size="icon-sm"

@@ -31,7 +31,7 @@ export function errorMessage(error: unknown) {
     return error instanceof Error ? error.message : 'Something went wrong. Try again.';
 }
 
-export function itemName(item: LibraryItem) {
+export function itemName(item: PreviewFile | SnippetItem | ShortLinkItem) {
     if ('name' in item) return item.name;
     if ('title' in item) return item.title;
     return `/l/${item.identifier}`;

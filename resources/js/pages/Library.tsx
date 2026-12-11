@@ -31,6 +31,7 @@ import {
     type LibraryItem,
     type Tag,
 } from '@/components/library/items';
+import { VisibilityButton } from '@/components/library/visibility-button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -309,7 +310,13 @@ function CollectionPanel({
                                     </TableHead>
                                     <TableHead
                                         scope="col"
-                                        className={collection === 'files' ? 'w-42 text-right' : 'w-27 text-right'}
+                                        className={
+                                            collection === 'files'
+                                                ? 'w-42 text-right sm:w-56'
+                                                : collection === 'snippets'
+                                                  ? 'w-34 text-right'
+                                                  : 'w-27 text-right'
+                                        }
                                     >
                                         Actions
                                     </TableHead>
@@ -373,7 +380,7 @@ function CollectionPanel({
                                                 </time>
                                             </TableCell>
                                             <TableCell>
-                                                <div className="flex justify-end gap-0.5">
+                                                <div className="flex flex-wrap justify-end gap-0.5">
                                                     {'size' in item && (
                                                         <>
                                                             <Button
@@ -410,6 +417,27 @@ function CollectionPanel({
                                                                 <DownloadIcon />
                                                             </Button>
                                                         </>
+                                                    )}
+                                                    {'is_public' in item && (
+                                                        <VisibilityButton
+                                                            item={item}
+                                                            onChanged={(visibility) =>
+                                                                setLoaded((current) => {
+                                                                    if (!current?.result) return current;
+                                                                    return {
+                                                                        ...current,
+                                                                        result: {
+                                                                            ...current.result,
+                                                                            data: current.result.data.map((row) =>
+                                                                                row.id === item.id
+                                                                                    ? { ...row, ...visibility }
+                                                                                    : row,
+                                                                            ),
+                                                                        },
+                                                                    };
+                                                                })
+                                                            }
+                                                        />
                                                     )}
                                                     {item.url && (
                                                         <Button
