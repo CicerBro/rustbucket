@@ -12,10 +12,7 @@ async fn uploads_stream_from_the_vault_and_can_be_deleted(app: Application) -> l
     let response = app
         .post("/api/files")
         .acting_as(&owner)
-        .attach(
-            "file",
-            Attachment::from_data("my report", "report.html").mime("text/html"),
-        )
+        .attach("file", Attachment::from_data("my report", "report.html").mime("text/html"))
         .await;
     let file = response
         .assert_created()
@@ -25,10 +22,7 @@ async fn uploads_stream_from_the_vault_and_can_be_deleted(app: Application) -> l
         .assert_json_missing_path("storage_key")
         .json();
     let id = file["id"].as_u64().unwrap();
-    let saved = StoredFile::query()
-        .filter(StoredFile::id.eq(id))
-        .first_or_fail()
-        .await?;
+    let saved = StoredFile::query().filter(StoredFile::id.eq(id)).first_or_fail().await?;
     let storage_path = format!("files/{}", saved.storage_key);
     vault.assert_contents(&storage_path, "my report").await;
 
@@ -43,10 +37,7 @@ async fn uploads_stream_from_the_vault_and_can_be_deleted(app: Application) -> l
         .assert_header_contains("content-disposition", "attachment");
     assert_eq!(partial.text(), "my");
 
-    app.delete(format!("/api/files/{id}"))
-        .acting_as(&owner)
-        .await
-        .assert_no_content();
+    app.delete(format!("/api/files/{id}")).acting_as(&owner).await.assert_no_content();
     app.get(&share_path).await.assert_not_found();
     assert!(!StoredFile::query().filter(StoredFile::id.eq(id)).exists().await?);
     vault.assert_missing(&storage_path).await;
@@ -75,14 +66,8 @@ async fn file_management_is_owner_scoped_and_links_can_be_revoked(app: Applicati
     let identifier = file["identifier"].as_str().unwrap();
 
     app.get(&path).acting_as(&other).await.assert_not_found();
-    app.get("/api/files")
-        .acting_as(&other)
-        .await
-        .assert_json_count_at("data", 0);
-    app.get("/api/files?q=%25")
-        .acting_as(&owner)
-        .await
-        .assert_json_count_at("data", 1);
+    app.get("/api/files").acting_as(&other).await.assert_json_count_at("data", 0);
+    app.get("/api/files?q=%25").acting_as(&owner).await.assert_json_count_at("data", 1);
     app.get("/api/files?q=absent")
         .acting_as(&owner)
         .await
@@ -101,10 +86,7 @@ async fn file_management_is_owner_scoped_and_links_can_be_revoked(app: Applicati
         .assert_json_path("url", json!(null));
 
     app.get(format!("/f/{identifier}")).await.assert_not_found();
-    app.get(format!("{path}/download"))
-        .acting_as(&other)
-        .await
-        .assert_not_found();
+    app.get(format!("{path}/download")).acting_as(&other).await.assert_not_found();
     let download = app.get(format!("{path}/download")).acting_as(&owner).await;
     download.assert_ok();
     assert_eq!(download.text(), "notes");
@@ -115,10 +97,7 @@ async fn file_management_is_owner_scoped_and_links_can_be_revoked(app: Applicati
 async fn a_quota_rejection_leaves_no_new_storage_object(app: Application) -> laravel::Result<()> {
     storage::fake("vault")?;
     let mut owner = User::factory().create().await?;
-    update!(owner {
-        quota_bytes: Some(5i64)
-    })
-    .await?;
+    update!(owner { quota_bytes: Some(5i64) }).await?;
 
     app.post("/api/files")
         .acting_as(&owner)
@@ -136,13 +115,7 @@ async fn a_quota_rejection_leaves_no_new_storage_object(app: Application) -> lar
         .attach("file", Attachment::from_data("456", "second.txt"))
         .await
         .assert_invalid(&["file"]);
-    assert_eq!(
-        StoredFile::query()
-            .filter(StoredFile::user_id.eq(owner.id))
-            .count()
-            .await?,
-        1
-    );
+    assert_eq!(StoredFile::query().filter(StoredFile::user_id.eq(owner.id)).count().await?, 1);
     let objects: Vec<String> = storage::disk("vault")?.all_files("files").try_collect().await?;
     assert_eq!(objects.len(), 1);
     Ok(())

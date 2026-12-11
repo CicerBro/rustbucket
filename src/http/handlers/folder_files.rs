@@ -6,10 +6,7 @@ use laravel::prelude::*;
 use crate::actions::files::FileResource;
 use crate::models::{Folder, StoredFile, User};
 
-pub async fn index(
-    Authenticated(user): Authenticated<User>,
-    Params(id): Params<u64>,
-) -> laravel::Result<Json<Paginator<FileResource>>> {
+pub async fn index(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Json<Paginator<FileResource>>> {
     let folder = Folder::owned_or_fail(&user, id).await?;
     let files = folder
         .files()

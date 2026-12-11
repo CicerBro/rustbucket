@@ -33,10 +33,7 @@ async fn chunks_resume_out_of_order_and_completion_is_idempotent(app: Applicatio
     let first_url = format!("{upload}/chunks/0");
     let last_url = format!("{upload}/chunks/1");
 
-    app.get(&upload)
-        .header("accept", "application/json")
-        .await
-        .assert_unauthorized();
+    app.get(&upload).header("accept", "application/json").await.assert_unauthorized();
 
     app.get(&upload).acting_as(&another_user).await.assert_not_found();
 
@@ -95,9 +92,7 @@ async fn chunks_resume_out_of_order_and_completion_is_idempotent(app: Applicatio
 
     let file = StoredFile::find_or_fail(file_id).await?;
     let expected = [first.as_slice(), last.as_slice()].concat();
-    vault
-        .assert_contents(&format!("files/{}", file.storage_key), expected)
-        .await;
+    vault.assert_contents(&format!("files/{}", file.storage_key), expected).await;
     assert!(!staging.directory_exists(&format!("uploads/{identifier}")).await?);
     app.assert_database_count("stored_files", 1).await;
 

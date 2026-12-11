@@ -46,10 +46,7 @@ async fn password_login_regenerates_the_session_and_logout_ends_it(app: Applicat
         .with_cookies_from(&guest)
         .json(json!({ "email": user.email.to_uppercase(), "password": "password" }))
         .await;
-    logged_in
-        .assert_ok()
-        .assert_authenticated_as(&user)
-        .assert_json_path("id", user.id);
+    logged_in.assert_ok().assert_authenticated_as(&user).assert_json_path("id", user.id);
     assert!(logged_in.json().get("password").is_none());
 
     app.get("/user")
@@ -94,10 +91,7 @@ async fn api_keys_authenticate_only_their_owner_and_can_be_revoked(app: Applicat
     assert_ne!(key.token_hash, token);
 
     app.get("/api/files").token(token).await.assert_ok();
-    app.get("/api/files")
-        .with_cookies_from(&session)
-        .await
-        .assert_unauthorized();
+    app.get("/api/files").with_cookies_from(&session).await.assert_unauthorized();
     app.get("/user/api-keys")
         .header("accept", "application/json")
         .token(token)
@@ -160,9 +154,7 @@ async fn issuing_tokens_requires_recent_authentication_and_tokens_expire(app: Ap
 #[laravel::test(app = passkey_app)]
 async fn a_passkey_challenge_is_session_bound_and_consumed_when_checked(app: Application) -> laravel::Result<()> {
     let challenge = app.post("/login/passkey/options").json(json!({})).await;
-    challenge
-        .assert_ok()
-        .assert_json_path("publicKey.rpId", "vault.example.com");
+    challenge.assert_ok().assert_json_path("publicKey.rpId", "vault.example.com");
     assert_eq!(PasskeyChallenge::query().count().await?, 1);
     let invalid = json!({ "credential": { "id": "invalid" } });
 
@@ -195,11 +187,7 @@ async fn a_passkey_challenge_is_session_bound_and_consumed_when_checked(app: App
 async fn account_can_register_a_passkey_and_sign_in_without_a_password(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let session = login(&app, &user).await;
-    let registration = app
-        .post("/user/passkeys/options")
-        .with_cookies_from(&session)
-        .json(json!({}))
-        .await;
+    let registration = app.post("/user/passkeys/options").with_cookies_from(&session).json(json!({})).await;
     registration
         .assert_ok()
         .assert_json_path("publicKey.authenticatorSelection.residentKey", "required");
@@ -237,10 +225,7 @@ async fn account_can_register_a_passkey_and_sign_in_without_a_password(app: Appl
         .json(json!({ "credential": assertion }))
         .await;
     signed_in.assert_ok().assert_authenticated_as(&user);
-    let used = StoredPasskey::query()
-        .find(id)
-        .await?
-        .expect("passkey must still exist");
+    let used = StoredPasskey::query().find(id).await?.expect("passkey must still exist");
     assert!(used.last_used_at.is_some());
 
     app.delete(format!("/user/passkeys/{id}"))
@@ -280,9 +265,7 @@ impl UserValidationMethod for VerifiedUser {
 }
 
 fn passkey_app() -> Application {
-    app::testing::configure()
-        .with_env("APP_URL", "https://vault.example.com")
-        .create()
+    app::testing::configure().with_env("APP_URL", "https://vault.example.com").create()
 }
 
 async fn login(app: &Application, user: &User) -> TestResponse {

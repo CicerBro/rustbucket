@@ -12,10 +12,7 @@ pub async fn show(Authenticated(owner): Authenticated<User>, Params(id): Params<
         .name("thumbnail.webp")
         .content_type("image/webp")
         .into_response()
-        .with_headers([
-            ("cache-control", "private, no-store"),
-            ("x-content-type-options", "nosniff"),
-        ]);
+        .with_headers([("cache-control", "private, no-store"), ("x-content-type-options", "nosniff")]);
 
     Ok(preview)
 }

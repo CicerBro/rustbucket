@@ -61,10 +61,7 @@ pub async fn index(
     Ok(Json(page.with_query_string().map(FileResource::from)))
 }
 
-pub async fn store(
-    Authenticated(owner): Authenticated<User>,
-    Valid(input): Valid<UploadFile>,
-) -> laravel::Result<Created<FileResource>> {
+pub async fn store(Authenticated(owner): Authenticated<User>, Valid(input): Valid<UploadFile>) -> laravel::Result<Created<FileResource>> {
     let upload = NewStoredFile {
         name: input.file.client_name(),
         mime_type: input.file.content_type(),
@@ -77,10 +74,7 @@ pub async fn store(
     Ok(Created(file.into()))
 }
 
-pub async fn show(
-    Authenticated(owner): Authenticated<User>,
-    Params(id): Params<u64>,
-) -> laravel::Result<Json<FileResource>> {
+pub async fn show(Authenticated(owner): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Json<FileResource>> {
     let file = StoredFile::available_or_fail(&owner, id).await?;
     Ok(Json(file.into()))
 }
@@ -111,9 +105,7 @@ pub async fn download(Authenticated(owner): Authenticated<User>, Params(id): Par
 
 pub async fn shared(Params(identifier): Params<String>) -> laravel::Result<Response> {
     let file = StoredFile::query()
-        .filter(
-            StoredFile::identifier.eq(identifier) & StoredFile::is_public.eq(true) & StoredFile::is_deleting.eq(false),
-        )
+        .filter(StoredFile::identifier.eq(identifier) & StoredFile::is_public.eq(true) & StoredFile::is_deleting.eq(false))
         .first_or_fail()
         .await?;
     serve(&file, true)

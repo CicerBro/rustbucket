@@ -58,11 +58,7 @@ impl FileThumbnail {
             .block(2.seconds())
             .get(async || {
                 let exists = StoredFile::query()
-                    .filter(
-                        StoredFile::id.eq(file.id)
-                            & StoredFile::storage_key.eq(&file.storage_key)
-                            & StoredFile::is_deleting.eq(false),
-                    )
+                    .filter(StoredFile::id.eq(file.id) & StoredFile::storage_key.eq(&file.storage_key) & StoredFile::is_deleting.eq(false))
                     .exists()
                     .await?;
                 if exists && disk.missing(&path).await? {
@@ -111,12 +107,7 @@ fn render(source: &[u8]) -> image::ImageResult<Vec<u8>> {
     let resized = resized.into_rgba8();
 
     let mut encoded = Vec::new();
-    WebPEncoder::new_lossless(&mut encoded).encode(
-        resized.as_raw(),
-        resized.width(),
-        resized.height(),
-        ExtendedColorType::Rgba8,
-    )?;
+    WebPEncoder::new_lossless(&mut encoded).encode(resized.as_raw(), resized.width(), resized.height(), ExtendedColorType::Rgba8)?;
 
     Ok(encoded)
 }

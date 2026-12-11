@@ -7,13 +7,7 @@ async fn protected_pages_redirect_guests_and_separate_user_and_admin_access(app:
     let user = User::factory().create().await?;
     let login_url = laravel::url::to("/login");
 
-    for path in [
-        "/dashboard",
-        "/dashboard/library",
-        "/settings",
-        "/admin",
-        "/admin/settings",
-    ] {
+    for path in ["/dashboard", "/dashboard/library", "/settings", "/admin", "/admin/settings"] {
         app.get(path).await.assert_redirect_to(&login_url);
     }
     for path in ["/admin", "/admin/settings"] {
@@ -97,10 +91,7 @@ async fn dashboards_report_personal_and_instance_totals(app: Application) -> lar
         .assert_ok()
         .assert_inertia()
         .component("Dashboard")
-        .equals(
-            "stats",
-            json!({ "storage_bytes": 24, "files": 1, "snippets": 1, "short_links": 0 }),
-        )
+        .equals("stats", json!({ "storage_bytes": 24, "files": 1, "snippets": 1, "short_links": 0 }))
         .equals("quota_bytes", 2048);
     app.get("/admin")
         .acting_as(&admin)

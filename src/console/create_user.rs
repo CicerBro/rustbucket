@@ -23,12 +23,7 @@ pub async fn create_user(
         .field("name", [Rule::required(), Rule::max_length(255)])
         .field(
             "email",
-            (
-                Rule::required(),
-                Rule::email(),
-                Rule::max_length(254),
-                Rule::unique(User::email),
-            ),
+            (Rule::required(), Rule::email(), Rule::max_length(254), Rule::unique(User::email)),
         )
         .validate(&Map::from_iter([
             ("name".to_owned(), Value::from(name)),

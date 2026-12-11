@@ -46,8 +46,7 @@ async fn snippets_are_private_until_shared(app: Application) -> laravel::Result<
         .assert_dont_see_html("<b>snippet</b>");
 
     let raw = app.get(&raw_path).await;
-    raw.assert_ok()
-        .assert_header("content-type", "text/plain; charset=utf-8");
+    raw.assert_ok().assert_header("content-type", "text/plain; charset=utf-8");
     assert_eq!(raw.text(), content);
 
     app.patch(&api_path)
@@ -67,10 +66,7 @@ async fn only_the_owner_can_manage_a_snippet(app: Application) -> laravel::Resul
     let other_user = User::factory().create().await?;
     let input = json!({ "title": "Notes", "content": "Notes for another day" });
 
-    app.post("/api/snippets")
-        .json(input.clone())
-        .await
-        .assert_unauthorized();
+    app.post("/api/snippets").json(input.clone()).await.assert_unauthorized();
 
     let created = app
         .post("/api/snippets")
@@ -122,12 +118,7 @@ async fn snippets_validate_language_and_source(app: Application) -> laravel::Res
         .assert_unprocessable()
         .assert_invalid(&["language", "content"]);
 
-    let catalog = app
-        .get("/api/snippets/languages")
-        .acting_as(&owner)
-        .await
-        .assert_ok()
-        .json();
+    let catalog = app.get("/api/snippets/languages").acting_as(&owner).await.assert_ok().json();
     let languages = catalog.as_array().unwrap();
     for token in ["rust", "typescript", "svelte", "text"] {
         assert!(languages.iter().any(|language| language["token"] == token));

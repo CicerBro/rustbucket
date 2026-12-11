@@ -5,8 +5,7 @@ use serde_json::json;
 
 use crate::http::guards::ApiTokens;
 use crate::http::handlers::{
-    chunk_uploads, file_thumbnails, files, folder_files, folder_shares, folders, short_links, snippets, tagged_files,
-    tags,
+    chunk_uploads, file_thumbnails, files, folder_files, folder_shares, folders, short_links, snippets, tagged_files, tags,
 };
 
 pub fn routes(route: &mut Router) {

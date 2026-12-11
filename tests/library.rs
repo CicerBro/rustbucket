@@ -19,11 +19,7 @@ async fn folder_sharing_respects_file_visibility_and_revocation(app: Application
         .json(json!({ "name": " " }))
         .await
         .assert_invalid(&["name"]);
-    let folder = app
-        .post("/api/folders")
-        .acting_as(&owner)
-        .json(json!({ "name": "Examples" }))
-        .await;
+    let folder = app.post("/api/folders").acting_as(&owner).json(json!({ "name": "Examples" })).await;
     let folder_id = folder.assert_created().json()["id"].as_u64().unwrap();
     let path = format!("/api/folders/{folder_id}");
     let share = format!("{path}/share");
@@ -52,10 +48,7 @@ async fn folder_sharing_respects_file_visibility_and_revocation(app: Application
     let token = response["token"].as_str().unwrap().to_owned();
     let public_path = format!("/a/{token}");
     assert!(response["url"].as_str().unwrap().ends_with(&public_path));
-    app.put(&share)
-        .acting_as(&owner)
-        .await
-        .assert_json_path("token", &token);
+    app.put(&share).acting_as(&owner).await.assert_json_path("token", &token);
     app.get(&public_path)
         .await
         .assert_ok()
@@ -73,10 +66,8 @@ async fn folder_sharing_respects_file_visibility_and_revocation(app: Application
 
     app.delete(&path).acting_as(&owner).await.assert_no_content();
     app.assert_database_missing("folders", json!({ "id": folder_id })).await;
-    app.assert_database_missing("folder_file", json!({ "folder_id": folder_id }))
-        .await;
-    app.assert_database_has("stored_files", json!({ "id": private.id }))
-        .await;
+    app.assert_database_missing("folder_file", json!({ "folder_id": folder_id })).await;
+    app.assert_database_has("stored_files", json!({ "id": private.id })).await;
 
     Ok(())
 }
@@ -91,16 +82,8 @@ async fn tags_are_unique_per_account_and_filter_owned_files(app: Application) ->
 
     let tag = app.post("/api/tags").acting_as(&owner).json(&input).await;
     let tag_id = tag.assert_created().json()["id"].as_u64().unwrap();
-    app.post("/api/tags")
-        .acting_as(&owner)
-        .json(&input)
-        .await
-        .assert_invalid(&["name"]);
-    app.post("/api/tags")
-        .acting_as(&outsider)
-        .json(&input)
-        .await
-        .assert_created();
+    app.post("/api/tags").acting_as(&owner).json(&input).await.assert_invalid(&["name"]);
+    app.post("/api/tags").acting_as(&outsider).json(&input).await.assert_created();
 
     let path = format!("/api/tags/{tag_id}");
     let membership = format!("{path}/files/{}", file.id);

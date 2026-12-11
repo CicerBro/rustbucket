@@ -7,8 +7,5 @@ use crate::models::UserPolicy;
 pub async fn authorize_admin(request: Request, next: Next) -> laravel::Result<Response> {
     request.authorize(UserPolicy::administer, ()).await?;
 
-    Ok(next
-        .run(request)
-        .await
-        .with_header("Cache-Control", "private, no-store"))
+    Ok(next.run(request).await.with_header("Cache-Control", "private, no-store"))
 }

@@ -8,9 +8,7 @@ use crate::models::{ShortLink, Snippet, StoredFile, User};
 #[laravel::auth::page(home)]
 pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<Page> {
     let stats = LibraryStats::load(Some(user.id)).await?;
-    let quota_bytes = user
-        .quota_bytes
-        .or(laravel::config().section::<Vault>().default_quota_bytes);
+    let quota_bytes = user.quota_bytes.or(laravel::config().section::<Vault>().default_quota_bytes);
 
     Ok(inertia::render("Dashboard", props! { stats, quota_bytes }))
 }

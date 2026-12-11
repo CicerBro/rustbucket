@@ -78,10 +78,7 @@ pub async fn store(
     Ok(Created(link.into()))
 }
 
-pub async fn show(
-    Authenticated(user): Authenticated<User>,
-    Params(id): Params<u64>,
-) -> laravel::Result<Json<ShortLinkResponse>> {
+pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Json<ShortLinkResponse>> {
     Ok(Json(owned_link(&user, id).await?.into()))
 }
 

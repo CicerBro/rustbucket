@@ -78,10 +78,7 @@ pub async fn store(
     Ok(Created(resource(snippet, true)))
 }
 
-pub async fn show(
-    Authenticated(user): Authenticated<User>,
-    Params(id): Params<u64>,
-) -> laravel::Result<Json<SnippetResource>> {
+pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Json<SnippetResource>> {
     let snippet = owned_snippet(id, user.id).await?;
 
     Ok(Json(resource(snippet, true)))
@@ -111,10 +108,7 @@ pub async fn languages() -> Json<&'static [Language]> {
 
 pub async fn shared(Params(identifier): Params<String>) -> laravel::Result<View> {
     let Snippet {
-        title,
-        content,
-        language,
-        ..
+        title, content, language, ..
     } = shared_snippet(&identifier).await?;
 
     let markup = syntax::highlight(&language, &content).await;
@@ -160,9 +154,7 @@ async fn shared_snippet(identifier: &str) -> laravel::Result<Snippet> {
 }
 
 fn resource(snippet: Snippet, include_content: bool) -> SnippetResource {
-    let url = snippet
-        .is_public
-        .then(|| public_url::to(&format!("/s/{}", snippet.identifier)));
+    let url = snippet.is_public.then(|| public_url::to(&format!("/s/{}", snippet.identifier)));
     let raw_url = url.as_ref().map(|url| format!("{url}/raw"));
 
     SnippetResource {
@@ -191,10 +183,7 @@ struct SupportedLanguage;
 
 impl ValidationRule for SupportedLanguage {
     async fn validate(&self, field: &Field<'_>) -> std::result::Result<(), RuleError> {
-        let valid = field
-            .value
-            .and_then(|value| value.as_str())
-            .and_then(syntax::canonical_language);
+        let valid = field.value.and_then(|value| value.as_str()).and_then(syntax::canonical_language);
         valid
             .map(|_| ())
             .ok_or_else(|| field.reject("The :attribute field must be a supported syntax language."))

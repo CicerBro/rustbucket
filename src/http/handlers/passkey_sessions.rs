@@ -29,8 +29,7 @@ pub async fn create(session: Session) -> laravel::Result<Response> {
 pub async fn store(auth: Auth<User>, session: Session, Valid(input): Valid<Assertion>) -> laravel::Result<Response> {
     let party = relying_party()?;
     let state: DiscoverableAuthentication = Ceremony::Login.take(&session, None).await?;
-    let credential =
-        serde_json::from_value::<PublicKeyCredential>(input.credential).map_err(|_| invalid_assertion())?;
+    let credential = serde_json::from_value::<PublicKeyCredential>(input.credential).map_err(|_| invalid_assertion())?;
     let (handle, id) = party
         .identify_discoverable_authentication(&credential)
         .map_err(|_| invalid_assertion())?;

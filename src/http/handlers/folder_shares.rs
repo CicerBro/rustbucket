@@ -27,10 +27,7 @@ struct SharedFile {
     url: String,
 }
 
-pub async fn store(
-    Authenticated(user): Authenticated<User>,
-    Params(id): Params<u64>,
-) -> laravel::Result<Json<ShareLink>> {
+pub async fn store(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Json<ShareLink>> {
     let mut folder = Folder::owned_or_fail(&user, id).await?;
     if folder.share_token.is_none() {
         update!(Folder::query().filter(Folder::id.eq(id) & Folder::share_token.is_null()) {
@@ -56,16 +53,11 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Param
 }
 
 pub async fn show(Params(token): Params<String>) -> laravel::Result<Response> {
-    let folder = Folder::query()
-        .filter(Folder::share_token.eq(token))
-        .first_or_fail()
-        .await?;
+    let folder = Folder::query().filter(Folder::share_token.eq(token)).first_or_fail().await?;
     let files = folder
         .files()
         .query()
-        .filter(
-            StoredFile::user_id.eq(folder.user_id) & StoredFile::is_public.eq(true) & StoredFile::is_deleting.eq(false),
-        )
+        .filter(StoredFile::user_id.eq(folder.user_id) & StoredFile::is_public.eq(true) & StoredFile::is_deleting.eq(false))
         .order_by(StoredFile::id.desc())
         .paginate(50)
         .await?
@@ -76,12 +68,6 @@ pub async fn show(Params(token): Params<String>) -> laravel::Result<Response> {
             mime_type: file.mime_type,
         });
 
-    Ok(Json(SharedFolder {
-        name: folder.name,
-        files,
-    })
-    .with_headers([
-        ("Cache-Control", "private, no-store"),
-        ("Referrer-Policy", "no-referrer"),
-    ]))
+    Ok(Json(SharedFolder { name: folder.name, files })
+        .with_headers([("Cache-Control", "private, no-store"), ("Referrer-Policy", "no-referrer")]))
 }

@@ -72,11 +72,7 @@ pub async fn start(user: &User, name: &str, size: u64, is_public: bool) -> larav
 
 pub async fn status(user: &User, identifier: &str) -> laravel::Result<UploadStatus> {
     let session = active_upload(user, identifier).await?;
-    let received_chunks = chunks(&session)
-        .await?
-        .into_iter()
-        .map(|chunk| chunk.chunk_index)
-        .collect();
+    let received_chunks = chunks(&session).await?.into_iter().map(|chunk| chunk.chunk_index).collect();
 
     Ok(upload_status(session, received_chunks))
 }
@@ -107,10 +103,7 @@ pub async fn put_chunk(user: &User, identifier: &str, index: u64, file: Uploaded
         if let Some(chunk) = &existing
             && chunk.digest != digest
         {
-            return Err(laravel::abort_with(
-                409,
-                "Different content already exists at this index.",
-            ));
+            return Err(laravel::abort_with(409, "Different content already exists at this index."));
         }
 
         // A cancelled disk write can still publish its chunk. The digest keeps accepted bytes immutable.
@@ -226,10 +219,7 @@ pub async fn prune() -> laravel::Result<()> {
 async fn assemble(user: &User, session: &UploadSession) -> laravel::Result<StoredFile> {
     let received = chunks(session).await?;
     if received.len() as u64 != chunk_count(session.size) {
-        return Err(laravel::abort_with(
-            409,
-            "Upload the missing chunks before completing the upload.",
-        ));
+        return Err(laravel::abort_with(409, "Upload the missing chunks before completing the upload."));
     }
 
     let disk = storage::disk(STAGING_DISK)?;

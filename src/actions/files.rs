@@ -118,10 +118,7 @@ pub async fn destroy(mut file: StoredFile) -> laravel::Result<()> {
         .await
 }
 
-fn verified_stream(
-    source: impl Stream<Item = laravel::Result<Bytes>>,
-    mut remaining: u64,
-) -> impl Stream<Item = laravel::Result<Bytes>> {
+fn verified_stream(source: impl Stream<Item = laravel::Result<Bytes>>, mut remaining: u64) -> impl Stream<Item = laravel::Result<Bytes>> {
     try_stream! {
         let mut source = std::pin::pin!(source);
         while let Some(bytes) = source.try_next().await? {

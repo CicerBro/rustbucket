@@ -11,10 +11,7 @@ pub async fn show() -> Page {
         .as_deref()
         .and_then(|value| Url::parse(value).ok())
         .filter(|url| {
-            matches!(url.scheme(), "http" | "https")
-                && url.host().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
+            matches!(url.scheme(), "http" | "https") && url.host().is_some() && url.username().is_empty() && url.password().is_none()
         })
         .map(|url| url.to_string());
 

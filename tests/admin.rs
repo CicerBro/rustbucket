@@ -11,11 +11,7 @@ async fn user_administration_requires_an_administrator_session(app: Application)
         .header("Accept", "application/json")
         .await
         .assert_unauthorized();
-    app.post("/admin/users")
-        .acting_as(&user)
-        .json(json!({}))
-        .await
-        .assert_forbidden();
+    app.post("/admin/users").acting_as(&user).json(json!({})).await.assert_forbidden();
     app.get(format!("/admin/users/{}", user.id))
         .acting_as(&user)
         .header("Accept", "application/json")

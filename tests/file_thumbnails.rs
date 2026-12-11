@@ -44,10 +44,7 @@ async fn thumbnails_are_queued_and_accessible_only_to_file_owners(app: Applicati
     let thumbnail = image::load_from_memory_with_format(&bytes, ImageFormat::WebP).map_err(std::io::Error::other)?;
     assert_eq!((thumbnail.width(), thumbnail.height()), (512, 256));
 
-    app.delete(format!("/api/files/{id}"))
-        .acting_as(&owner)
-        .await
-        .assert_no_content();
+    app.delete(format!("/api/files/{id}")).acting_as(&owner).await.assert_no_content();
     FileThumbnail { file_id: id }.handle().await?;
     vault.assert_missing(&preview_path).await;
 
@@ -79,13 +76,8 @@ async fn unsupported_and_oversized_images_remain_available_as_originals(app: App
     FileThumbnail { file_id: id }.handle().await?;
 
     let file = StoredFile::find_or_fail(id).await?;
-    vault
-        .assert_missing(&format!("thumbnails/{}.webp", file.storage_key))
-        .await;
-    app.get(format!("/api/files/{id}/download"))
-        .acting_as(&owner)
-        .await
-        .assert_ok();
+    vault.assert_missing(&format!("thumbnails/{}.webp", file.storage_key)).await;
+    app.get(format!("/api/files/{id}/download")).acting_as(&owner).await.assert_ok();
 
     Ok(())
 }
