@@ -1,0 +1,347 @@
+use std::future::Future;
+use std::time::Duration;
+
+use laravel::cache::{self, Lock};
+use laravel::http::UploadedFile;
+use laravel::model::{create, update};
+use laravel::prelude::*;
+use laravel::storage;
+use laravel::stream::{TryStreamExt, try_stream};
+use laravel::time::Timestamp;
+use laravel::validation::invalid;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+use super::files::{self, NewStoredFile};
+use crate::models::{StoredFile, UploadChunk, UploadSession, User};
+
+const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
+const MAX_ACTIVE_UPLOADS: u64 = 8;
+const STAGING_DISK: &str = "staging";
+
+#[derive(Serialize)]
+pub struct UploadStatus {
+    id: String,
+    name: String,
+    size: u64,
+    is_public: bool,
+    chunk_size: u64,
+    chunk_count: u64,
+    received_chunks: Vec<u64>,
+    expires_at: Timestamp,
+    completed: bool,
+}
+
+pub async fn start(user: &User, name: &str, size: u64, is_public: bool) -> laravel::Result<UploadStatus> {
+    files::validate_upload_name(name)?;
+    files::validate_upload_size(size)?;
+    files::check_quota(user, size).await?;
+
+    let lock = upload_lock(&format!("owner:{}", user.id))?;
+    let session = lock
+        .block(2.seconds())
+        .get(async || {
+            let active = UploadSession::query()
+                .filter(UploadSession::user_id.eq(user.id))
+                .filter(UploadSession::expires_at.gt(Timestamp::from(laravel::now())))
+                .filter(UploadSession::completed_at.is_null())
+                .count()
+                .await?;
+
+            if active >= MAX_ACTIVE_UPLOADS {
+                return Err(laravel::abort_with(
+                    429,
+                    "Finish or cancel an existing upload before starting another.",
+                ));
+            }
+
+            create!(UploadSession {
+                user_id: user.id,
+                identifier: files::new_identifier(),
+                name,
+                size,
+                is_public,
+                expires_at: laravel::now().plus(24.hours()),
+            })
+            .await
+        })
+        .await?;
+
+    Ok(upload_status(session, Vec::new()))
+}
+
+pub async fn status(user: &User, identifier: &str) -> laravel::Result<UploadStatus> {
+    let session = active_upload(user, identifier).await?;
+    let received_chunks = chunks(&session)
+        .await?
+        .into_iter()
+        .map(|chunk| chunk.chunk_index)
+        .collect();
+
+    Ok(upload_status(session, received_chunks))
+}
+
+pub async fn put_chunk(user: &User, identifier: &str, index: u64, file: UploadedFile) -> laravel::Result<()> {
+    mutate_upload(user, identifier, async |mut session| {
+        if session.completed_at.is_some() {
+            return Err(laravel::abort_with(409, "This upload is complete."));
+        }
+
+        if index >= chunk_count(session.size) {
+            invalid!(index => "Chunk index is outside the upload.");
+        }
+
+        let expected = chunk_size(session.size, index);
+        if file.size() != expected {
+            invalid!(file => format!("Expected a {expected}-byte chunk."));
+        }
+
+        let bytes = file.bytes().await?;
+        let digest = hex::encode(Sha256::digest(&bytes));
+        let existing = UploadChunk::query()
+            .filter(UploadChunk::upload_session_id.eq(session.id))
+            .filter(UploadChunk::chunk_index.eq(index))
+            .first()
+            .await?;
+
+        if let Some(chunk) = &existing
+            && chunk.digest != digest
+        {
+            return Err(laravel::abort_with(
+                409,
+                "Different content already exists at this index.",
+            ));
+        }
+
+        // A cancelled disk write can still publish its chunk. The digest keeps accepted bytes immutable.
+        let path = chunk_path(&session.identifier, index, &digest);
+        let disk = storage::disk(STAGING_DISK)?;
+        if existing.is_some() {
+            if !disk.exists(&path).await? {
+                disk.put(&path, bytes).await?;
+            }
+            return Ok(());
+        }
+
+        disk.put(&path, bytes).await?;
+
+        if index == 0 {
+            update!(session {
+                mime_type: file.content_type(),
+            })
+            .await?;
+        }
+
+        create!(UploadChunk {
+            upload_session_id: session.id,
+            chunk_index: index,
+            digest,
+        })
+        .await?;
+
+        Ok(())
+    })
+    .await
+}
+
+pub async fn complete(user: &User, identifier: &str) -> laravel::Result<StoredFile> {
+    mutate_upload(user, identifier, async |mut session| {
+        let file = match StoredFile::query()
+            .filter(StoredFile::identifier.eq(&session.identifier))
+            .filter(StoredFile::user_id.eq(user.id))
+            .filter(StoredFile::is_deleting.eq(false))
+            .first()
+            .await?
+        {
+            Some(file) => file,
+            None if session.completed_at.is_some() => return Err(laravel::abort(404)),
+            None => tokio::time::timeout(Duration::from_secs(8 * 60), assemble(user, &session))
+                .await
+                .map_err(|_| laravel::abort_with(503, "Upload completion timed out. Retry this request."))??,
+        };
+
+        if session.completed_at.is_none() {
+            let now = laravel::now();
+            update!(session {
+                completed_at: now.timestamp(),
+                expires_at: now.plus(24.hours()),
+            })
+            .await?;
+        }
+
+        storage::disk(STAGING_DISK)?
+            .delete_directory(&staging_path(&session.identifier))
+            .await?;
+
+        Ok(file)
+    })
+    .await
+}
+
+pub async fn cancel(user: &User, identifier: &str) -> laravel::Result<()> {
+    mutate_upload(user, identifier, async |mut session| {
+        if session.completed_at.is_some() {
+            return Err(laravel::abort_with(409, "This upload is complete."));
+        }
+
+        update!(session {
+            expires_at: laravel::now()
+        })
+        .await?;
+        discard(session).await
+    })
+    .await
+}
+
+pub async fn prune() -> laravel::Result<()> {
+    let expired = UploadSession::query()
+        .filter(UploadSession::expires_at.le(Timestamp::from(laravel::now())))
+        .order_by(UploadSession::expires_at.asc())
+        .order_by(UploadSession::id.asc())
+        .limit(100)
+        .get()
+        .await?;
+
+    for session in expired {
+        let result = upload_lock(&session.identifier)?
+            .get(async || {
+                if let Some(current) = UploadSession::find(session.id).await?
+                    && current.expires_at <= laravel::now().timestamp()
+                {
+                    discard(current).await?;
+                }
+
+                Ok(())
+            })
+            .await;
+
+        if let Err(error) = result {
+            laravel::report(error);
+        }
+    }
+
+    Ok(())
+}
+
+async fn assemble(user: &User, session: &UploadSession) -> laravel::Result<StoredFile> {
+    let received = chunks(session).await?;
+    if received.len() as u64 != chunk_count(session.size) {
+        return Err(laravel::abort_with(
+            409,
+            "Upload the missing chunks before completing the upload.",
+        ));
+    }
+
+    let disk = storage::disk(STAGING_DISK)?;
+    let identifier = session.identifier.clone();
+    let size = session.size;
+    let source = try_stream! {
+        for chunk in received {
+            let path = chunk_path(&identifier, chunk.chunk_index, &chunk.digest);
+            let stored_chunk = disk.read_stream(&path).await?;
+            if stored_chunk.metadata.size != chunk_size(size, chunk.chunk_index) {
+                Err(laravel::Error::from(std::io::Error::other("Staged chunk has an unexpected size")))?;
+            }
+
+            let mut stream = stored_chunk.stream;
+            while let Some(bytes) = stream.try_next().await? {
+                yield bytes;
+            }
+        }
+    };
+
+    files::store(
+        user,
+        NewStoredFile {
+            name: &session.name,
+            mime_type: session.mime_type.as_deref(),
+            size,
+            is_public: session.is_public,
+            identifier: session.identifier.clone(),
+        },
+        source,
+    )
+    .await
+}
+
+async fn discard(session: UploadSession) -> laravel::Result<()> {
+    storage::disk(STAGING_DISK)?
+        .delete_directory(&staging_path(&session.identifier))
+        .await?;
+    session.delete().await?;
+
+    Ok(())
+}
+
+async fn mutate_upload<T, Operation, Pending>(user: &User, identifier: &str, operation: Operation) -> laravel::Result<T>
+where
+    Operation: FnOnce(UploadSession) -> Pending + Send,
+    Pending: Future<Output = laravel::Result<T>> + Send,
+    T: Send,
+{
+    if identifier.is_empty()
+        || identifier.len() > 80
+        || !identifier
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(laravel::abort(404));
+    }
+
+    upload_lock(identifier)?
+        .block(2.seconds())
+        .get(async || operation(active_upload(user, identifier).await?).await)
+        .await
+}
+
+async fn active_upload(user: &User, identifier: &str) -> laravel::Result<UploadSession> {
+    UploadSession::query()
+        .filter(UploadSession::identifier.eq(identifier))
+        .filter(UploadSession::user_id.eq(user.id))
+        .filter(UploadSession::expires_at.gt(Timestamp::from(laravel::now())))
+        .first()
+        .await?
+        .or_abort(404)
+}
+
+async fn chunks(session: &UploadSession) -> laravel::Result<Vec<UploadChunk>> {
+    UploadChunk::query()
+        .filter(UploadChunk::upload_session_id.eq(session.id))
+        .order_by(UploadChunk::chunk_index.asc())
+        .get()
+        .await
+}
+
+fn upload_lock(key: &str) -> laravel::Result<Lock> {
+    Ok(cache::store("database")?.lock(&format!("rustbucket:upload:{key}"), 10.minutes()))
+}
+
+fn staging_path(identifier: &str) -> String {
+    format!("uploads/{identifier}")
+}
+
+fn chunk_path(identifier: &str, index: u64, digest: &str) -> String {
+    format!("{}/{index}-{digest}.part", staging_path(identifier))
+}
+
+fn chunk_count(size: u64) -> u64 {
+    size.div_ceil(CHUNK_SIZE)
+}
+
+fn chunk_size(size: u64, index: u64) -> u64 {
+    CHUNK_SIZE.min(size - CHUNK_SIZE * index)
+}
+
+fn upload_status(session: UploadSession, received_chunks: Vec<u64>) -> UploadStatus {
+    UploadStatus {
+        id: session.identifier,
+        name: session.name,
+        size: session.size,
+        is_public: session.is_public,
+        chunk_size: CHUNK_SIZE,
+        chunk_count: chunk_count(session.size),
+        received_chunks,
+        expires_at: session.expires_at,
+        completed: session.completed_at.is_some(),
+    }
+}

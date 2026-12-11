@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }} · Rustbucket</title>
+    <style>
+        main { max-width: 90rem; margin-inline: auto; padding: 1rem; }
+        h1 { overflow-wrap: anywhere; }
+        pre { overflow: auto; background-color: #2b303b; color: #c0c5ce; padding: 1rem; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1 id="snippet-title">{{ title }}</h1>
+        <p><a href="/s/{{ identifier }}/raw">View raw source</a></p>
+        <pre tabindex="0" role="region" aria-labelledby="snippet-title"><code>{% if highlighted is defined %}{{ highlighted }}{% else %}{{ content }}{% endif %}</code></pre>
+    </main>
+</body>
+</html>

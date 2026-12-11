@@ -1,0 +1,974 @@
+openapi: 3.1.0
+info:
+    title: Rustbucket API
+    version: 0.1.0
+    description: |
+        Rustbucket stores files, highlighted code snippets, and short links.
+
+        Create an API key from an authenticated browser session with `POST /user/api-keys`.
+        Save the returned token when it is issued, then send it as `Authorization: Bearer <token>`.
+        The same library operations are mounted at `/library` for cookie-authenticated requests
+        from the same origin, with Laravel CSRF protection. Session management uses cookies.
+
+        **Upload from ShareX.** Use a custom uploader with a POST request to `/api/files`,
+        a multipart form with the field name `file`, and the Authorization header above.
+        Use `{json:url}` as the response URL. The returned link is unlisted and works without an account.
+
+        **Resume a large upload.** Create an upload session with the file name and length,
+        send parts using the returned chunk size, and check its status for the indexes already stored.
+        Send the final part at its actual size, then complete the session.
+servers:
+    - url: /
+security:
+    - bearer: []
+tags:
+    - name: Files
+      description: Store and manage file objects.
+    - name: Resumable uploads
+      description: Upload large files in pieces and resume interrupted transfers.
+    - name: Folders
+      description: Group files and publish revocable folder shares.
+    - name: Tags
+      description: Label files for filtering.
+    - name: Snippets
+      description: Store and share syntax-highlighted source code.
+    - name: Short links
+      description: Create and manage HTTP redirects.
+    - name: Shared content
+      description: Follow an unlisted link without signing in.
+    - name: Sessions
+      description: Start and end a browser session.
+    - name: Passkeys
+      description: Register WebAuthn passkeys and use them to sign in.
+    - name: API keys
+      description: Issue and revoke credentials for API clients.
+    - name: Administration
+      description: Manage accounts and storage quotas as an administrator.
+    - name: Instance
+      description: Check service health and version.
+paths:
+    /api/files:
+        get:
+            operationId: listFiles
+            tags: [Files]
+            summary: List files
+            parameters:
+                - { $ref: '#/components/parameters/Page' }
+                - { $ref: '#/components/parameters/PerPage' }
+                - { name: q, in: query, schema: { type: string }, description: Search filenames }
+                - { name: mime_type, in: query, schema: { type: string }, description: Filter by exact media type }
+                - { name: folder_id, in: query, schema: { type: integer } }
+                - { name: tag_id, in: query, schema: { type: integer } }
+            responses:
+                '200':
+                    description: A page of file metadata
+                    content:
+                        application/json:
+                            schema:
+                                allOf:
+                                    - { $ref: '#/components/schemas/Page' }
+                                    - properties:
+                                          data: { type: array, items: { $ref: '#/components/schemas/File' } }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+        post:
+            operationId: uploadFile
+            tags: [Files]
+            summary: Upload a file
+            description: The maximum multipart request size is 64 MiB. Use a resumable upload for larger files.
+            requestBody:
+                required: true
+                content:
+                    multipart/form-data:
+                        schema:
+                            type: object
+                            required: [file]
+                            properties:
+                                file: { type: string, format: binary }
+                                is_public: { type: boolean, default: true }
+            responses:
+                '201':
+                    description: File stored
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/File' }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+                '413': { description: Upload limit exceeded }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /api/files/{id}:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        get:
+            operationId: getFile
+            tags: [Files]
+            summary: Get file metadata
+            responses:
+                '200':
+                    description: File metadata
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/File' }
+                '404': { $ref: '#/components/responses/NotFound' }
+        patch:
+            operationId: updateFile
+            tags: [Files]
+            summary: Rename a file or change its visibility
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            properties:
+                                name: { type: string, maxLength: 255 }
+                                is_public: { type: boolean }
+            responses:
+                '200':
+                    description: Updated file metadata
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/File' }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '422': { $ref: '#/components/responses/Invalid' }
+        delete:
+            operationId: deleteFile
+            tags: [Files]
+            summary: Delete a file
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /api/files/{id}/download:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        get:
+            operationId: downloadOwnedFile
+            tags: [Files]
+            summary: Download a file you own
+            responses:
+                '200': { $ref: '#/components/responses/FileDownload' }
+                '206': { description: Requested byte range }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '416': { description: Byte range unavailable }
+    /api/files/{id}/thumbnail:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        get:
+            operationId: getFileThumbnail
+            tags: [Files]
+            summary: Get the preview of an image you own
+            description: JPEG, PNG, and WebP files up to 8 MiB and 4096 pixels per side can produce a preview of up to 512 pixels per side.
+            responses:
+                '200':
+                    description: A WebP thumbnail generated by the queue worker
+                    content:
+                        image/webp:
+                            schema: { type: string, format: binary }
+                '404': { description: 'The preview is pending, unsupported, or unavailable to this account' }
+    /api/uploads:
+        post:
+            operationId: startUpload
+            tags: [Resumable uploads]
+            summary: Start a resumable upload
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [name, size]
+                            properties:
+                                name: { type: string, maxLength: 255 }
+                                size: { type: integer, minimum: 1, description: Full length in bytes }
+                                is_public: { type: boolean, default: true }
+            responses:
+                '201': { $ref: '#/components/responses/UploadStatus' }
+                '422': { $ref: '#/components/responses/Invalid' }
+                '429': { description: Too many active uploads or requests }
+    /api/uploads/{id}:
+        parameters: [{ $ref: '#/components/parameters/UploadId' }]
+        get:
+            operationId: getUpload
+            tags: [Resumable uploads]
+            summary: Check which pieces have been received
+            responses:
+                '200': { $ref: '#/components/responses/UploadStatus' }
+                '404': { $ref: '#/components/responses/NotFound' }
+        delete:
+            operationId: cancelUpload
+            tags: [Resumable uploads]
+            summary: Cancel an unfinished upload
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '409': { description: Upload is already complete }
+    /api/uploads/{id}/chunks/{index}:
+        parameters:
+            - { $ref: '#/components/parameters/UploadId' }
+            - { name: index, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        put:
+            operationId: uploadChunk
+            tags: [Resumable uploads]
+            summary: Send one chunk
+            description: Indexes start at zero. Resending a chunk with the same bytes is safe.
+            requestBody:
+                required: true
+                content:
+                    multipart/form-data:
+                        schema:
+                            type: object
+                            required: [file]
+                            properties:
+                                file: { type: string, format: binary }
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '409': { description: Chunk conflicts with the current upload state }
+                '423': { description: Another operation currently holds the upload lock }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /api/uploads/{id}/completion:
+        parameters: [{ $ref: '#/components/parameters/UploadId' }]
+        post:
+            operationId: completeUpload
+            tags: [Resumable uploads]
+            summary: Finalize the assembled file
+            responses:
+                '200':
+                    description: Stored file
+                    content:
+                        application/json:
+                            schema: { $ref: '#/components/schemas/File' }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '409': { description: Some chunks are missing }
+                '423': { description: Another operation currently holds the upload lock }
+                '503': { description: File assembly timed out and can be retried }
+    /api/folders:
+        get:
+            operationId: listFolders
+            tags: [Folders]
+            summary: List folders
+            parameters: [{ $ref: '#/components/parameters/Page' }]
+            responses:
+                '200': { description: Page of folders }
+        post:
+            operationId: createFolder
+            tags: [Folders]
+            summary: Create a folder
+            requestBody: { $ref: '#/components/requestBodies/Name' }
+            responses:
+                '201': { description: Folder created }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /api/folders/{folder}:
+        parameters: [{ $ref: '#/components/parameters/FolderId' }]
+        get:
+            operationId: getFolder
+            tags: [Folders]
+            summary: Get a folder
+            responses:
+                '200': { description: Folder metadata }
+                '404': { $ref: '#/components/responses/NotFound' }
+        patch:
+            operationId: renameFolder
+            tags: [Folders]
+            summary: Rename a folder
+            requestBody: { $ref: '#/components/requestBodies/Name' }
+            responses:
+                '200': { description: Updated folder }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '422': { $ref: '#/components/responses/Invalid' }
+        delete:
+            operationId: deleteFolder
+            tags: [Folders]
+            summary: Delete a folder and keep its files
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /api/folders/{folder}/files:
+        parameters: [{ $ref: '#/components/parameters/FolderId' }]
+        get:
+            operationId: listFolderFiles
+            tags: [Folders]
+            summary: List files in a folder
+            parameters: [{ $ref: '#/components/parameters/Page' }]
+            responses:
+                '200': { description: Page of file metadata }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /api/folders/{folder}/files/{file}:
+        parameters:
+            - { $ref: '#/components/parameters/FolderId' }
+            - { $ref: '#/components/parameters/FileId' }
+        put:
+            operationId: addFileToFolder
+            tags: [Folders]
+            summary: Add a file to a folder
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+        delete:
+            operationId: removeFileFromFolder
+            tags: [Folders]
+            summary: Remove a file from a folder
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /api/folders/{folder}/share:
+        parameters: [{ $ref: '#/components/parameters/FolderId' }]
+        put:
+            operationId: shareFolder
+            tags: [Folders]
+            summary: Enable sharing for a folder
+            description: The share includes only files with an active public link.
+            responses:
+                '200':
+                    description: Share token and URL
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                properties:
+                                    token: { type: string }
+                                    url: { type: string, format: uri }
+                '404': { $ref: '#/components/responses/NotFound' }
+        delete:
+            operationId: revokeFolderShare
+            tags: [Folders]
+            summary: Revoke a folder share
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /api/tags:
+        get:
+            operationId: listTags
+            tags: [Tags]
+            summary: List tags
+            parameters: [{ $ref: '#/components/parameters/Page' }]
+            responses:
+                '200': { description: Page of tags }
+        post:
+            operationId: createTag
+            tags: [Tags]
+            summary: Create a tag
+            requestBody: { $ref: '#/components/requestBodies/Name' }
+            responses:
+                '201': { description: Tag created }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /api/tags/{tag}:
+        parameters: [{ $ref: '#/components/parameters/TagId' }]
+        get:
+            operationId: getTag
+            tags: [Tags]
+            summary: Get a tag
+            responses:
+                '200': { description: Tag metadata }
+                '404': { $ref: '#/components/responses/NotFound' }
+        patch:
+            operationId: renameTag
+            tags: [Tags]
+            summary: Rename a tag
+            requestBody: { $ref: '#/components/requestBodies/Name' }
+            responses:
+                '200': { description: Updated tag }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '422': { $ref: '#/components/responses/Invalid' }
+        delete:
+            operationId: deleteTag
+            tags: [Tags]
+            summary: Delete a tag and keep its files
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /api/tags/{tag}/files:
+        parameters: [{ $ref: '#/components/parameters/TagId' }]
+        get:
+            operationId: listTaggedFiles
+            tags: [Tags]
+            summary: List files with a tag
+            parameters: [{ $ref: '#/components/parameters/Page' }]
+            responses:
+                '200': { description: Page of file metadata }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /api/tags/{tag}/files/{file}:
+        parameters:
+            - { $ref: '#/components/parameters/TagId' }
+            - { $ref: '#/components/parameters/FileId' }
+        put:
+            operationId: tagFile
+            tags: [Tags]
+            summary: Add a tag to a file
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+        delete:
+            operationId: untagFile
+            tags: [Tags]
+            summary: Remove a tag from a file
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /api/snippets:
+        get:
+            operationId: listSnippets
+            tags: [Snippets]
+            summary: List snippet metadata
+            parameters: [{ $ref: '#/components/parameters/Page' }]
+            responses:
+                '200': { description: Page of snippet metadata without source text }
+        post:
+            operationId: createSnippet
+            tags: [Snippets]
+            summary: Create a snippet
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            allOf:
+                                - { $ref: '#/components/schemas/SnippetInput' }
+                                - required: [title, content]
+                        example:
+                            title: Hello from Rust
+                            language: rust
+                            content: 'fn main() { println!("Hello from Rustbucket"); }'
+                            is_public: true
+            responses:
+                '201': { $ref: '#/components/responses/Snippet' }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /api/snippets/languages:
+        get:
+            operationId: listSnippetLanguages
+            tags: [Snippets]
+            summary: List available syntax highlighting languages
+            responses:
+                '200':
+                    description: Language catalog
+                    content:
+                        application/json:
+                            schema:
+                                type: array
+                                items:
+                                    type: object
+                                    properties:
+                                        token: { type: string }
+                                        name: { type: string }
+                                        extensions: { type: array, items: { type: string } }
+    /api/snippets/{id}:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        get:
+            operationId: getSnippet
+            tags: [Snippets]
+            summary: Get a snippet with its source text
+            responses:
+                '200': { $ref: '#/components/responses/Snippet' }
+                '404': { $ref: '#/components/responses/NotFound' }
+        patch:
+            operationId: updateSnippet
+            tags: [Snippets]
+            summary: Edit a snippet
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/SnippetInput' }
+            responses:
+                '200': { $ref: '#/components/responses/Snippet' }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '422': { $ref: '#/components/responses/Invalid' }
+        delete:
+            operationId: deleteSnippet
+            tags: [Snippets]
+            summary: Delete a snippet
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /api/short-links:
+        get:
+            operationId: listShortLinks
+            tags: [Short links]
+            summary: List short links
+            parameters: [{ $ref: '#/components/parameters/Page' }]
+            responses:
+                '200': { description: Page of short links }
+        post:
+            operationId: createShortLink
+            tags: [Short links]
+            summary: Create a short link
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            allOf:
+                                - { $ref: '#/components/schemas/ShortLinkInput' }
+                                - required: [destination]
+                                  properties:
+                                      identifier:
+                                          {
+                                              type: string,
+                                              pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$',
+                                              description: Optional fixed alias,
+                                          }
+            responses:
+                '201': { $ref: '#/components/responses/ShortLink' }
+                '409': { description: Alias is already in use }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /api/short-links/{id}:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        get:
+            operationId: getShortLink
+            tags: [Short links]
+            summary: Get a short link
+            responses:
+                '200': { $ref: '#/components/responses/ShortLink' }
+                '404': { $ref: '#/components/responses/NotFound' }
+        patch:
+            operationId: updateShortLink
+            tags: [Short links]
+            summary: Change a short link destination or expiration
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/ShortLinkInput' }
+            responses:
+                '200': { $ref: '#/components/responses/ShortLink' }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '422': { $ref: '#/components/responses/Invalid' }
+        delete:
+            operationId: deleteShortLink
+            tags: [Short links]
+            summary: Delete a short link
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /f/{identifier}:
+        parameters: [{ $ref: '#/components/parameters/Identifier' }]
+        get:
+            operationId: downloadSharedFile
+            security: []
+            tags: [Shared content]
+            summary: Download a shared file
+            responses:
+                '200': { $ref: '#/components/responses/FileDownload' }
+                '206': { description: Requested byte range }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '416': { description: Byte range unavailable }
+    /s/{identifier}:
+        parameters: [{ $ref: '#/components/parameters/Identifier' }]
+        get:
+            operationId: getSharedSnippet
+            security: []
+            tags: [Shared content]
+            summary: Read a syntax-highlighted snippet
+            responses:
+                '200': { description: HTML page with the highlighted source }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /s/{identifier}/raw:
+        parameters: [{ $ref: '#/components/parameters/Identifier' }]
+        get:
+            operationId: getRawSnippet
+            security: []
+            tags: [Shared content]
+            summary: Get a snippet as plain text
+            responses:
+                '200':
+                    description: Source text
+                    content:
+                        text/plain:
+                            schema: { type: string }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /a/{token}:
+        parameters:
+            - { name: token, in: path, required: true, schema: { type: string } }
+        get:
+            operationId: getSharedFolder
+            security: []
+            tags: [Shared content]
+            summary: List files available from a folder share
+            parameters: [{ $ref: '#/components/parameters/Page' }]
+            responses:
+                '200': { description: Folder name and a page of shared file links }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /l/{identifier}:
+        parameters: [{ $ref: '#/components/parameters/Identifier' }]
+        get:
+            operationId: followShortLink
+            security: []
+            tags: [Shared content]
+            summary: Follow a short link
+            responses:
+                '302':
+                    description: Redirect to the destination
+                    headers:
+                        Location: { schema: { type: string, format: uri } }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /login:
+        post:
+            operationId: login
+            security: []
+            tags: [Sessions]
+            summary: Sign in with an email address and password
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [email, password]
+                            properties:
+                                email: { type: string, format: email }
+                                password: { type: string, format: password }
+            responses:
+                '200': { description: Account details and a new session cookie }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /logout:
+        post:
+            operationId: logout
+            security: [session: []]
+            tags: [Sessions]
+            summary: End the current browser session
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+    /user:
+        get:
+            operationId: currentUser
+            security: [session: []]
+            tags: [Sessions]
+            summary: Get the signed-in user
+            responses:
+                '200': { description: Account details }
+                '401': { $ref: '#/components/responses/Unauthorized' }
+    /user/password-confirmation:
+        post:
+            operationId: confirmPassword
+            security: [session: []]
+            tags: [Sessions]
+            summary: Confirm your password for sensitive account changes
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [password]
+                            properties:
+                                password: { type: string, format: password }
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /login/passkey/options:
+        post:
+            operationId: startPasskeyLogin
+            security: []
+            tags: [Passkeys]
+            summary: Request a WebAuthn sign-in challenge
+            responses:
+                '200': { description: WebAuthn request options }
+    /login/passkey:
+        post:
+            operationId: finishPasskeyLogin
+            security: []
+            tags: [Passkeys]
+            summary: Sign in with a WebAuthn assertion
+            requestBody: { $ref: '#/components/requestBodies/Credential' }
+            responses:
+                '200': { description: Account details and a new session cookie }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /user/passkeys/options:
+        post:
+            operationId: startPasskeyRegistration
+            security: [session: []]
+            tags: [Passkeys]
+            summary: Request WebAuthn registration options
+            description: Requires recent password confirmation or a recent passkey sign-in.
+            responses:
+                '200': { description: WebAuthn creation options }
+    /user/passkeys:
+        get:
+            operationId: listPasskeys
+            security: [session: []]
+            tags: [Passkeys]
+            summary: List your registered passkeys
+            responses:
+                '200': { description: Passkey metadata }
+        post:
+            operationId: finishPasskeyRegistration
+            security: [session: []]
+            tags: [Passkeys]
+            summary: Save a passkey
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [name, credential]
+                            properties:
+                                name: { type: string, maxLength: 100 }
+                                credential:
+                                    {
+                                        type: object,
+                                        description: JSON returned by the browser's WebAuthn credential creation call,
+                                    }
+            responses:
+                '201': { description: Passkey registered }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /user/passkeys/{id}:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        delete:
+            operationId: deletePasskey
+            security: [session: []]
+            tags: [Passkeys]
+            summary: Remove a passkey
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /user/api-keys:
+        get:
+            operationId: listApiKeys
+            security: [session: []]
+            tags: [API keys]
+            summary: List your API keys
+            responses:
+                '200': { description: API key metadata }
+        post:
+            operationId: createApiKey
+            security: [session: []]
+            tags: [API keys]
+            summary: Issue a new API key
+            description: Requires recent password confirmation or a recent passkey sign-in. The token is only returned at creation.
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            type: object
+                            required: [name]
+                            properties:
+                                name: { type: string, maxLength: 100 }
+                                expires_in_days: { type: integer, minimum: 1, maximum: 365, default: 90 }
+            responses:
+                '201':
+                    description: Key metadata and the bearer token
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                properties:
+                                    api_key: { type: object }
+                                    token: { type: string }
+                '422': { $ref: '#/components/responses/Invalid' }
+                '423': { description: Recent account confirmation required }
+    /user/api-keys/{id}:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        delete:
+            operationId: revokeApiKey
+            security: [session: []]
+            tags: [API keys]
+            summary: Revoke an API key
+            responses:
+                '204': { $ref: '#/components/responses/NoContent' }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /admin/users:
+        get:
+            operationId: listUsers
+            security: [session: []]
+            tags: [Administration]
+            summary: List users as an administrator
+            parameters:
+                - { $ref: '#/components/parameters/Page' }
+                - { $ref: '#/components/parameters/PerPage' }
+                - { name: search, in: query, schema: { type: string }, description: Search name or email }
+            responses:
+                '200': { description: Page of user accounts }
+                '403': { description: Administrator access required }
+        post:
+            operationId: createUser
+            security: [session: []]
+            tags: [Administration]
+            summary: Create a regular user
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            allOf:
+                                - { $ref: '#/components/schemas/UserUpdate' }
+                                - required: [name, email, password]
+                                  properties:
+                                      email: { type: string, format: email }
+                                      password: { type: string, format: password, minLength: 12 }
+            responses:
+                '201': { description: User account created }
+                '403': { description: Administrator access required }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /admin/users/{id}:
+        parameters: [{ $ref: '#/components/parameters/Id' }]
+        get:
+            operationId: getUser
+            security: [session: []]
+            tags: [Administration]
+            summary: Get a user account
+            responses:
+                '200': { description: User account details }
+                '403': { description: Administrator access required }
+                '404': { $ref: '#/components/responses/NotFound' }
+        patch:
+            operationId: updateUser
+            security: [session: []]
+            tags: [Administration]
+            summary: Update a display name or storage quota
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema: { $ref: '#/components/schemas/UserUpdate' }
+            responses:
+                '200': { description: Updated user account }
+                '403': { description: Administrator access required }
+                '404': { $ref: '#/components/responses/NotFound' }
+                '422': { $ref: '#/components/responses/Invalid' }
+    /api/version:
+        get:
+            operationId: getApiVersion
+            security: []
+            tags: [Instance]
+            summary: Get the Laravel for Rust version
+            responses:
+                '200': { description: Framework version }
+    /up:
+        get:
+            operationId: healthCheck
+            security: []
+            tags: [Instance]
+            summary: Check application health
+            responses:
+                '200': { description: Application has booted }
+                '503': { description: Application unavailable }
+components:
+    securitySchemes:
+        bearer: { type: http, scheme: bearer }
+        session:
+            type: apiKey
+            in: cookie
+            name: rustbucket_session
+            description: Browser session cookie, with CSRF protection on mutations.
+    parameters:
+        Id: { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        UploadId: { name: id, in: path, required: true, schema: { type: string } }
+        Identifier: { name: identifier, in: path, required: true, schema: { type: string } }
+        FileId: { name: file, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        FolderId: { name: folder, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        TagId: { name: tag, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        Page: { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        PerPage: { name: per_page, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+    requestBodies:
+        Name:
+            required: true
+            content:
+                application/json:
+                    schema:
+                        type: object
+                        required: [name]
+                        properties:
+                            name: { type: string }
+        Credential:
+            required: true
+            content:
+                application/json:
+                    schema:
+                        type: object
+                        required: [credential]
+                        properties:
+                            credential:
+                                { type: object, description: JSON returned by the browser's WebAuthn assertion call }
+    responses:
+        Unauthorized: { description: Authentication required or credential is invalid }
+        NotFound: { description: Resource is unavailable }
+        Invalid: { description: Validation failed }
+        NoContent: { description: Operation succeeded }
+        FileDownload:
+            description: File contents
+            content:
+                application/octet-stream:
+                    schema: { type: string, format: binary }
+        UploadStatus:
+            description: Resumable upload status
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/Upload' }
+        Snippet:
+            description: Snippet metadata and source
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/Snippet' }
+        ShortLink:
+            description: Short link details
+            content:
+                application/json:
+                    schema: { $ref: '#/components/schemas/ShortLink' }
+    schemas:
+        Page:
+            type: object
+            properties:
+                current_page: { type: integer }
+                last_page: { type: integer }
+                per_page: { type: integer }
+                total: { type: integer }
+        File:
+            type: object
+            properties:
+                id: { type: integer }
+                user_id: { type: integer }
+                identifier: { type: string }
+                name: { type: string }
+                mime_type: { type: string }
+                size: { type: integer }
+                is_public: { type: boolean }
+                url: { type: [string, 'null'], format: uri }
+                created_at: { type: string, format: date-time }
+                updated_at: { type: string, format: date-time }
+        Upload:
+            type: object
+            properties:
+                id: { type: string }
+                name: { type: string }
+                size: { type: integer }
+                is_public: { type: boolean }
+                chunk_size: { type: integer }
+                chunk_count: { type: integer }
+                received_chunks: { type: array, items: { type: integer } }
+                expires_at: { type: string, format: date-time }
+                completed: { type: boolean }
+        SnippetInput:
+            type: object
+            properties:
+                title: { type: string, maxLength: 255 }
+                content: { type: string, maxLength: 65536 }
+                language: { type: string, default: text }
+                is_public: { type: boolean, default: false }
+        Snippet:
+            allOf:
+                - { $ref: '#/components/schemas/SnippetInput' }
+                - type: object
+                  properties:
+                      id: { type: integer }
+                      identifier: { type: string }
+                      url: { type: [string, 'null'], format: uri }
+                      raw_url: { type: [string, 'null'], format: uri }
+                      created_at: { type: string, format: date-time }
+                      updated_at: { type: string, format: date-time }
+        ShortLinkInput:
+            type: object
+            properties:
+                destination: { type: string, format: uri, maxLength: 2048, description: An absolute HTTP or HTTPS URL }
+                expires_at: { type: [string, 'null'], format: date-time }
+        ShortLink:
+            allOf:
+                - { $ref: '#/components/schemas/ShortLinkInput' }
+                - type: object
+                  properties:
+                      id: { type: integer }
+                      identifier: { type: string }
+                      url: { type: string, format: uri }
+                      created_at: { type: string, format: date-time }
+                      updated_at: { type: string, format: date-time }
+        UserUpdate:
+            type: object
+            properties:
+                name: { type: string, maxLength: 255 }
+                quota_bytes: { type: [integer, 'null'], minimum: 0, description: Null uses the instance default quota }

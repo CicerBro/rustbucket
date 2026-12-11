@@ -1,0 +1,202 @@
+mod syntax;
+
+use laravel::http::{Created, NoContent};
+use laravel::model::{create, update};
+use laravel::pagination::Paginator;
+use laravel::prelude::*;
+use laravel::time::Timestamp;
+use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
+use laravel::view::{Html, View};
+use serde::Serialize;
+
+use crate::models::{Snippet, User};
+use crate::support::public_url;
+use syntax::Language;
+
+#[laravel::input(fills = Snippet)]
+#[validate(authenticated)]
+pub struct StoreSnippet {
+    #[validate(required, max_length(255))]
+    title: String,
+    #[validate(required, max_length(65536))]
+    content: String,
+    #[validate(required, max_length(100), SupportedLanguage)]
+    language: Sometimes<String>,
+    is_public: Sometimes<bool>,
+}
+
+#[laravel::input(fills = Snippet)]
+#[validate(authenticated)]
+pub struct UpdateSnippet {
+    #[validate(required, max_length(255))]
+    title: Sometimes<String>,
+    #[validate(required, max_length(65536))]
+    content: Sometimes<String>,
+    #[validate(required, max_length(100), SupportedLanguage)]
+    language: Sometimes<String>,
+    is_public: Sometimes<bool>,
+}
+
+#[derive(Serialize)]
+pub struct SnippetResource {
+    id: u64,
+    identifier: String,
+    title: String,
+    language: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
+    is_public: bool,
+    url: Option<String>,
+    raw_url: Option<String>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Paginator<SnippetResource>>> {
+    let snippets = Snippet::query()
+        .filter(Snippet::user_id.eq(user.id))
+        .order_by(Snippet::id.desc())
+        .paginate(25)
+        .await?
+        .map(|snippet| resource(snippet, false));
+
+    Ok(Json(snippets))
+}
+
+pub async fn store(
+    Authenticated(user): Authenticated<User>,
+    Valid(mut input): Valid<StoreSnippet>,
+) -> laravel::Result<Created<SnippetResource>> {
+    normalize_language(&mut input.language);
+    let snippet = create!(Snippet {
+        user_id: user.id,
+        identifier: laravel::str::random(24),
+        ..input
+    })
+    .await?;
+
+    Ok(Created(resource(snippet, true)))
+}
+
+pub async fn show(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Json<SnippetResource>> {
+    let snippet = owned_snippet(id, user.id).await?;
+
+    Ok(Json(resource(snippet, true)))
+}
+
+pub async fn update(
+    Authenticated(user): Authenticated<User>,
+    Params(id): Params<u64>,
+    Valid(mut input): Valid<UpdateSnippet>,
+) -> laravel::Result<Json<SnippetResource>> {
+    let mut snippet = owned_snippet(id, user.id).await?;
+    normalize_language(&mut input.language);
+    update!(snippet { ..input }).await?;
+
+    Ok(Json(resource(snippet, true)))
+}
+
+pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<NoContent> {
+    owned_snippet(id, user.id).await?.delete().await?;
+
+    Ok(NoContent)
+}
+
+pub async fn languages() -> Json<&'static [Language]> {
+    Json(syntax::languages())
+}
+
+pub async fn shared(Params(identifier): Params<String>) -> laravel::Result<View> {
+    let Snippet {
+        title,
+        content,
+        language,
+        ..
+    } = shared_snippet(&identifier).await?;
+
+    let markup = syntax::highlight(&language, &content).await;
+    let mut page = view("snippets::show", data! { title, identifier, content });
+    if let Some(markup) = markup {
+        page = page.with_html("highlighted", Html::raw(markup));
+    }
+
+    Ok(page.with_headers([
+        ("cache-control", "no-store"),
+        (
+            "content-security-policy",
+            "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+        ),
+        ("referrer-policy", "no-referrer"),
+        ("x-frame-options", "DENY"),
+        ("x-robots-tag", "noindex"),
+    ]))
+}
+
+pub async fn raw(Params(identifier): Params<String>) -> laravel::Result<Response> {
+    let snippet = shared_snippet(&identifier).await?;
+
+    Ok(snippet.content.with_headers([
+        ("cache-control", "no-store"),
+        ("content-type", "text/plain; charset=utf-8"),
+        ("x-robots-tag", "noindex"),
+    ]))
+}
+
+async fn owned_snippet(id: u64, user_id: u64) -> laravel::Result<Snippet> {
+    Snippet::query()
+        .filter(Snippet::id.eq(id) & Snippet::user_id.eq(user_id))
+        .first_or_fail()
+        .await
+}
+
+async fn shared_snippet(identifier: &str) -> laravel::Result<Snippet> {
+    Snippet::query()
+        .filter(Snippet::identifier.eq(identifier) & Snippet::is_public.eq(true))
+        .first_or_fail()
+        .await
+}
+
+fn resource(snippet: Snippet, include_content: bool) -> SnippetResource {
+    let url = snippet
+        .is_public
+        .then(|| public_url::to(&format!("/s/{}", snippet.identifier)));
+    let raw_url = url.as_ref().map(|url| format!("{url}/raw"));
+
+    SnippetResource {
+        id: snippet.id,
+        identifier: snippet.identifier,
+        title: snippet.title,
+        language: snippet.language,
+        content: include_content.then_some(snippet.content),
+        is_public: snippet.is_public,
+        url,
+        raw_url,
+        created_at: snippet.created_at,
+        updated_at: snippet.updated_at,
+    }
+}
+
+fn normalize_language(language: &mut Sometimes<String>) {
+    if let Sometimes::Present(language) = language
+        && let Some(canonical) = syntax::canonical_language(language)
+    {
+        *language = canonical;
+    }
+}
+
+struct SupportedLanguage;
+
+impl ValidationRule for SupportedLanguage {
+    async fn validate(&self, field: &Field<'_>) -> std::result::Result<(), RuleError> {
+        let valid = field
+            .value
+            .and_then(|value| value.as_str())
+            .and_then(syntax::canonical_language);
+        valid
+            .map(|_| ())
+            .ok_or_else(|| field.reject("The :attribute field must be a supported syntax language."))
+    }
+}

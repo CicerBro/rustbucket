@@ -1,0 +1,41 @@
+# Rustbucket
+
+Rustbucket is a self-hosted library for sharing files, syntax-highlighted snippets, and short links. It uses Laravel for Rust and SQLite, with a React and Inertia starter for the future web interface.
+
+## Run locally
+
+```sh
+cp -n .env.example .env
+cargo run -- key:generate
+cargo run -- migrate
+cargo run -- rustbucket:user:create --admin
+cargo run
+```
+
+Generate an application key only when setting up a new instance. Keep the existing key when updating an instance with active sessions. The account command prompts for a name, email, and password. Open [the API reference](http://localhost:8000/docs) to browse the endpoints and download the OpenAPI definition. The Scalar page and its JavaScript ship with the Rust binary.
+
+In separate processes, use `cargo run -- queue:work` to generate image thumbnails and `cargo run -- schedule:work` to clean up expired upload sessions. On a server, run the scheduler worker or invoke `schedule:run` every minute.
+
+## Use the API
+
+Sign in with `POST /login` and use the same session to issue a key with `POST /user/api-keys`. Send the returned token as `Authorization: Bearer <token>` on requests under `/api`. API keys grant access to their owner's library. Session-only administration, passkey enrollment, and API-key management are available through the web route group.
+
+```sh
+curl -fsS http://localhost:8000/api/files \
+  -H "Authorization: Bearer $RUSTBUCKET_API_KEY" \
+  -F 'file=@screenshot.png'
+```
+
+The upload response contains a shareable `url` by default. Supply `-F 'is_public=false'` to keep the file private. The same multipart endpoint works in a ShareX custom uploader with `file` as the file field and `{json:url}` as the response URL. Use upload sessions for multipart requests that would exceed 64 MiB. The server returns the chunk size and received indexes so an interrupted upload can resume.
+
+Set `APP_URL` to the canonical origin used for share links and WebAuthn. Passkeys work on HTTPS domains and over HTTP on `localhost`. Start an enrollment after a password confirmation or a recent passkey sign-in. Registration and sign-in use a browser WebAuthn credential and a server-issued challenge.
+
+## Storage and deployment
+
+SQLite defaults to `storage/app/rustbucket.sqlite` with WAL. Laravel's storage disk abstraction keeps uploaded objects in `storage/app/vault`, with resumable chunks staged separately. Persist `storage/app` and back up the database and vault together. Set `VAULT_MAX_FILE_BYTES` for the file-size limit and `VAULT_DEFAULT_QUOTA_BYTES` for the default account quota. An administrator can set per-account overrides with `PATCH /admin/users/{id}`.
+
+Build the distributable with `./scripts/build-release.sh`. It uses the minimal nightly toolchain with `trim-paths = "all"` and builds from temporary staging paths so framework diagnostics omit paths to your checkout and Cargo cache. The executable is written to `target/release/rustbucket`. Set `APP_ENV=production`, `APP_DEBUG=false`, a generated `APP_KEY`, and the HTTPS `APP_URL` for a deployment. Run `rustbucket migrate --force` before serving traffic. To serve the Inertia starter as well, run `npm ci && npm run build` and deploy `public/` and `resources/views/` with the binary.
+
+To use S3-compatible object storage, build with `./scripts/build-release.sh --features s3` and set `VAULT_STORAGE_DISK=s3` along with the Laravel `AWS_*` settings in `.env.example`. Keep the bucket private so access remains governed by Rustbucket. Copy any existing vault objects while retaining their object paths before switching the disk. SQLite and the resumable staging directory still use local storage.
+
+The bundled Scalar API Reference is distributed under its MIT license. [License and third-party notices](resources/docs/scalar)
