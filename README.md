@@ -2,6 +2,17 @@
 
 Rustbucket is a self-hosted library for sharing files, syntax-highlighted snippets, and short links. It uses Laravel for Rust and SQLite, with an Inertia and React interface built from shadcn/ui Base UI components.
 
+## Screenshots
+
+![Rustbucket Files workspace with an upload area and a list of private sample files](docs/screenshots/files.png)
+
+<details>
+<summary>Home screen</summary>
+
+![Rustbucket home screen with links to sign in and open the source repository](docs/screenshots/home.png)
+
+</details>
+
 ## Run locally
 
 ```sh
