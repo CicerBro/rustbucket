@@ -13,7 +13,17 @@ pub fn configure() -> ApplicationBuilder {
         .with_migrations(migrations())
         .with_schema(laravel::db::schema!("database/schema"))
         .with_views(|views, _| {
-            views.namespace("snippets", laravel::embed!("resources/views/snippets"));
+            #[cfg(debug_assertions)]
+            let snippets = laravel::embed!("resources/views/snippets");
+            #[cfg(not(debug_assertions))]
+            let snippets = laravel::embed::Embedded::__new(
+                "resources/views/snippets",
+                &[
+                    ("layout.html", include_bytes!("../resources/views/snippets/layout.html")),
+                    ("show.html", include_bytes!("../resources/views/snippets/show.html")),
+                ],
+            );
+            views.namespace("snippets", snippets);
         })
         .with_auth(|auth, _| {
             auth.session::<model::Users<User>>();
