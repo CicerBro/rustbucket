@@ -1,5 +1,5 @@
 import { Head, usePage } from '@inertiajs/react';
-import { Archive, ArrowUpRight, GitFork, LogIn } from 'lucide-react';
+import { ArrowUpRight, GitFork, LogIn } from 'lucide-react';
 
 import { Brand } from '@/components/brand';
 import { ButtonLink } from '@/components/button-link';
@@ -45,9 +45,7 @@ export default function Welcome({ repository_url: repositoryUrl, max_file_bytes:
             ) : (
                 <main className="vault-grid grid min-h-[65vh] flex-1 place-items-center px-5 py-14">
                     <div className="flex max-w-lg flex-col items-center gap-5 rounded-2xl bg-background px-6 py-9 text-center sm:px-12">
-                        <div className="grid size-16 place-items-center rounded-2xl border bg-card text-primary shadow-sm">
-                            <Archive className="size-7" aria-hidden="true" />
-                        </div>
+                        <img src="/favicon.svg" alt="" width={64} height={64} className="size-16" />
                         <h1 className="text-5xl font-semibold tracking-tight sm:text-7xl">Rustbucket</h1>
                         <p className="text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
                             A private library for files, code snippets, and short links.

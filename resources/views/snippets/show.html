@@ -3,15 +3,18 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
     <title>{{ title }} · Rustbucket</title>
     <style>
         main { max-width: 90rem; margin-inline: auto; padding: 1rem; }
+        .brand { display: inline-flex; align-items: center; gap: .65rem; color: inherit; font-weight: 700; text-decoration: none; }
         h1 { overflow-wrap: anywhere; }
         pre { overflow: auto; background-color: #2b303b; color: #c0c5ce; padding: 1rem; }
     </style>
 </head>
 <body>
     <main>
+        <a class="brand" href="/"><img src="/favicon.svg" alt="" width="24" height="24"> Rustbucket</a>
         <h1 id="snippet-title">{{ title }}</h1>
         <p><a href="/s/{{ identifier }}/raw">View raw source</a></p>
         <pre tabindex="0" role="region" aria-labelledby="snippet-title"><code>{% if highlighted is defined %}{{ highlighted }}{% else %}{{ content }}{% endif %}</code></pre>

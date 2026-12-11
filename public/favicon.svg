@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Rustbucket Code Crate</title>
+  <defs>
+    <linearGradient id="shell" x2="0" y2="1">
+      <stop stop-color="#c6b6ff"/>
+      <stop offset="1" stop-color="#9579e4"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="16" fill="#252139" stroke="#585075" stroke-width="2"/>
+  <path d="M10 18a4 4 0 0 1 4-4h36a4 4 0 0 1 4 4v5H10Z" fill="#e2d7ff"/>
+  <path d="M13 27h38v17a7 7 0 0 1-7 7H20a7 7 0 0 1-7-7Z" fill="url(#shell)"/>
+  <path d="m26 34-6 5 6 5m12-10 6 5-6 5" fill="none" stroke="#2b2348" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

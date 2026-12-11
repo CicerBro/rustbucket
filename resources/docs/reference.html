@@ -3,10 +3,37 @@
     <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any" />
         <title>Rustbucket API reference</title>
+        <style>
+            body {
+                margin: 0;
+                background: #191d24;
+            }
+            .docs-brand {
+                position: sticky;
+                inset-block-start: 0;
+                z-index: 30;
+                display: flex;
+                padding: 0.5rem 1rem;
+                border-block-end: 1px solid #37404e;
+                background: #21262f;
+            }
+            .docs-brand a {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.625rem;
+                color: #e2e7ef;
+                font: 600 1rem/1.5 system-ui;
+                text-decoration: none;
+            }
+        </style>
         <script defer fetchpriority="high" src="/docs/scalar.js"></script>
     </head>
     <body>
+        <header class="docs-brand" data-scalar-scroll-header>
+            <a href="/"><img src="/favicon.svg" alt="" width="32" height="32" /> Rustbucket</a>
+        </header>
         <script
             id="api-reference"
             type="application/json"
