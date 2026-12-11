@@ -35,7 +35,7 @@ In separate processes, use `cargo run -- queue:work` to generate image thumbnail
 
 ## Use the API
 
-Sign in to Rustbucket in your browser and open **Account settings → Security → API keys**. Create a key and copy it when it appears. Send it as `Authorization: Bearer <token>` on requests under `/api`. Each key grants access to its owner's library.
+Sign in to Rustbucket in your browser and open **Account settings**. In the **API keys** section, create a key and copy it when it appears. Send it as `Authorization: Bearer <token>` on requests under `/api`. Each key grants access to its owner's library.
 
 ```sh
 curl -fsS http://localhost:8000/api/files \
