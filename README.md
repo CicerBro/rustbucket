@@ -8,7 +8,7 @@ Rustbucket is a self-hosted library for sharing files, syntax-highlighted snippe
 cp -n .env.example .env
 cargo run -- key:generate
 cargo run -- migrate
-cargo run -- rustbucket:user:create --admin
+cargo run -- app:user:create --admin
 cargo run
 ```
 

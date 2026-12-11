@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use crate::models::User;
 
 /// Create a Rustbucket account using an interactive password prompt.
-#[command("rustbucket:user:create")]
+#[command("app:user:create")]
 pub async fn create_user(
     /// Grant access to user administration.
     #[arg(long)]

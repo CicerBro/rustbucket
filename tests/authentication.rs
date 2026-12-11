@@ -10,7 +10,7 @@ use passkey::types::ctap2::{Aaguid, Ctap2Error};
 #[laravel::test]
 async fn console_bootstraps_an_administrator_with_a_hashed_password(app: Application) -> laravel::Result<()> {
     let password = "correct horse battery staple";
-    app.command("rustbucket:user:create --admin")
+    app.command("app:user:create --admin")
         .expects_question("Name", "Initial Admin")
         .expects_question("Email address", "ADMIN@example.com")
         .expects_password("Password", password)
