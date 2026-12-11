@@ -38,6 +38,23 @@ Set `APP_URL` to the canonical origin used for share links and WebAuthn. Passkey
 
 ## Storage and deployment
 
+### Docker Compose
+
+For a new instance, generate an application key and save the printed line in `.env`. Keep the existing key when updating an instance. Set `APP_URL` to the URL users will open.
+
+```sh
+printf 'APP_KEY=base64:%s\n' "$(openssl rand -base64 32)"
+```
+
+```sh
+docker compose up --build -d
+docker compose exec app /app/rustbucket app:user:create
+```
+
+The `scratch` image contains one binary with the frontend assets, views, CA certificates, and timezone data embedded. The container runs migrations on startup, then runs the web server, queue worker, and scheduler. It publishes port `8000` by default (`RUSTBUCKET_PORT` overrides the host port). The `storage` volume holds the SQLite database and uploaded files.
+
+### Run the binary directly
+
 SQLite defaults to `storage/app/rustbucket.sqlite` with WAL. Laravel's storage disk abstraction keeps uploaded objects in `storage/app/vault`, with resumable chunks staged separately. Persist `storage/app` and back up the database and vault together. Set `VAULT_MAX_FILE_BYTES` for the file-size limit. The default account quota is unlimited unless configured in Admin settings or set with `VAULT_DEFAULT_QUOTA_BYTES`. Individual quotas take precedence.
 
 Build the distributable with `./scripts/build-release.sh`. It uses the minimal nightly toolchain with `trim-paths = "all"`, normalizes Laravel's embedded source paths in disposable dependency copies, and checks the binary before writing `target/release/rustbucket`. A direct `cargo build --release` can still embed Laravel 0.3.0's Cargo registry paths and overwrite that executable. Set `APP_ENV=production`, `APP_DEBUG=false`, a generated `APP_KEY`, and the HTTPS `APP_URL` for a deployment. Run `rustbucket migrate --force` before serving traffic. To serve the web interface, run `npm ci && npm run build` and deploy `public/` and `resources/views/` with the binary.

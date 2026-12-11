@@ -10,12 +10,16 @@ publish = false
 name = "app"
 
 [features]
+container = ["dep:jiff", "dep:laravel-console"]
 s3 = ["laravel-rust/s3"]
 
 [dependencies]
 flate2 = "1"
 hex = "0.4"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+# The scheduler's cron parser uses Jiff 0.2 and needs time zones in scratch.
+jiff = { version = "0.2.46", default-features = false, features = ["tzdb-bundle-always"], optional = true }
+laravel-console = { package = "laravel-rust-console", version = "0.3", optional = true }
 laravel-rust = { version = "0.3", features = ["database-sqlite"] }
 mimalloc = "0.1"
 serde = { version = "1", features = ["derive"] }

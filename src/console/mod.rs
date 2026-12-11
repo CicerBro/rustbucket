@@ -1,3 +1,5 @@
+#[cfg(feature = "container")]
+mod container;
 mod create_user;
 
 use laravel::schedule::{self, Schedule};

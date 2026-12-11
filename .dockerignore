@@ -1,0 +1,9 @@
+.env
+.env.*
+.git
+node_modules
+public/build
+public/hot
+storage
+target
+**/.DS_Store
