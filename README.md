@@ -1,6 +1,6 @@
 # Rustbucket
 
-Rustbucket is a self-hosted library for sharing files, syntax-highlighted snippets, and short links. It uses Laravel for Rust and SQLite, with a React and Inertia starter for the future web interface.
+Rustbucket is a self-hosted library for sharing files, syntax-highlighted snippets, and short links. It uses Laravel for Rust and SQLite, with an Inertia and React interface built from shadcn/ui Base UI components.
 
 ## Run locally
 
@@ -13,6 +13,8 @@ cargo run
 ```
 
 Generate an application key only when setting up a new instance. Keep the existing key when updating an instance with active sessions. The account command prompts for a name, email, and password. Open [the API reference](http://localhost:8000/docs) to browse the endpoints and download the OpenAPI definition. The Scalar page and its JavaScript ship with the Rust binary.
+
+The homepage accepts dropped, pasted, or selected files after sign-in. New uploads from the homepage default to private, with an option to create a public share link. Visit `/dashboard` for personal totals and the library, `/settings` for passkeys and API keys, and `/admin` for instance totals and user management. Set `RUSTBUCKET_REPOSITORY_URL` to show a source link on the homepage.
 
 In separate processes, use `cargo run -- queue:work` to generate image thumbnails and `cargo run -- schedule:work` to clean up expired upload sessions. On a server, run the scheduler worker or invoke `schedule:run` every minute.
 
@@ -34,7 +36,7 @@ Set `APP_URL` to the canonical origin used for share links and WebAuthn. Passkey
 
 SQLite defaults to `storage/app/rustbucket.sqlite` with WAL. Laravel's storage disk abstraction keeps uploaded objects in `storage/app/vault`, with resumable chunks staged separately. Persist `storage/app` and back up the database and vault together. Set `VAULT_MAX_FILE_BYTES` for the file-size limit and `VAULT_DEFAULT_QUOTA_BYTES` for the default account quota. An administrator can set per-account overrides with `PATCH /admin/users/{id}`.
 
-Build the distributable with `./scripts/build-release.sh`. It uses the minimal nightly toolchain with `trim-paths = "all"` and builds from temporary staging paths so framework diagnostics omit paths to your checkout and Cargo cache. The executable is written to `target/release/rustbucket`. Set `APP_ENV=production`, `APP_DEBUG=false`, a generated `APP_KEY`, and the HTTPS `APP_URL` for a deployment. Run `rustbucket migrate --force` before serving traffic. To serve the Inertia starter as well, run `npm ci && npm run build` and deploy `public/` and `resources/views/` with the binary.
+Build the distributable with `./scripts/build-release.sh`. It uses the minimal nightly toolchain with `trim-paths = "all"` and builds from temporary staging paths so framework diagnostics omit paths to your checkout and Cargo cache. The executable is written to `target/release/rustbucket`. Set `APP_ENV=production`, `APP_DEBUG=false`, a generated `APP_KEY`, and the HTTPS `APP_URL` for a deployment. Run `rustbucket migrate --force` before serving traffic. To serve the web interface, run `npm ci && npm run build` and deploy `public/` and `resources/views/` with the binary.
 
 To use S3-compatible object storage, build with `./scripts/build-release.sh --features s3` and set `VAULT_STORAGE_DISK=s3` along with the Laravel `AWS_*` settings in `.env.example`. Keep the bucket private so access remains governed by Rustbucket. Copy any existing vault objects while retaining their object paths before switching the disk. SQLite and the resumable staging directory still use local storage.
 

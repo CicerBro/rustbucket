@@ -1,6 +1,9 @@
+pub mod admin_dashboard;
+pub mod admin_settings;
 pub mod admin_users;
 pub mod api_keys;
 pub mod chunk_uploads;
+pub mod dashboard;
 pub mod documentation;
 pub mod file_thumbnails;
 pub mod files;
@@ -11,6 +14,7 @@ pub mod passkey_sessions;
 pub mod passkeys;
 pub mod password_confirmations;
 pub mod sessions;
+pub mod settings;
 pub mod short_links;
 pub mod snippets;
 pub mod tagged_files;
