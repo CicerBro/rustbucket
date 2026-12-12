@@ -97,16 +97,18 @@ export default function Welcome({ repository_url: repositoryUrl, max_file_bytes:
             <footer className="border-t bg-card">
                 <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-5 py-5 text-xs text-muted-foreground sm:px-8">
                     <span>{name}</span>
-                    <div className="flex flex-wrap items-center gap-4">
-                        {user && repositoryUrl && (
-                            <a className="flex items-center gap-1.5 hover:underline" href={repositoryUrl}>
-                                <GitFork className="size-3.5" aria-hidden="true" /> Source repository
+                    {user && (
+                        <div className="flex flex-wrap items-center gap-4">
+                            {repositoryUrl && (
+                                <a className="flex items-center gap-1.5 hover:underline" href={repositoryUrl}>
+                                    <GitFork className="size-3.5" aria-hidden="true" /> Source repository
+                                </a>
+                            )}
+                            <a className="flex items-center gap-1.5 hover:underline" href="/docs">
+                                <BookOpen className="size-3.5" aria-hidden="true" /> API reference
                             </a>
-                        )}
-                        <a className="flex items-center gap-1.5 hover:underline" href="/docs">
-                            <BookOpen className="size-3.5" aria-hidden="true" /> API reference
-                        </a>
-                    </div>
+                        </div>
+                    )}
                 </div>
             </footer>
         </div>

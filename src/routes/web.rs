@@ -8,14 +8,16 @@ use crate::http::handlers::{
     quarantine, registrations, requested_uploads, sessions, settings, short_links, snippets, two_factor_authentication,
     two_factor_challenges, upload_request_activations, upload_requests, welcome,
 };
-use crate::http::middleware::{authorize_admin, validate_upload_request_signature};
+use crate::http::middleware::{authorize_admin, serve_documentation, validate_upload_request_signature};
 use crate::routes::api;
 
 pub fn routes(route: &mut Router) {
     route.get("/", welcome::show);
-    route.get("/docs", documentation::show);
-    route.get("/docs/openapi.yaml", documentation::specification);
-    route.get("/docs/scalar.js", documentation::script);
+    route.middleware((Authenticate, serve_documentation)).group(|route| {
+        route.get("/docs", documentation::show);
+        route.get("/docs/openapi.yaml", documentation::specification);
+        route.get("/docs/scalar.js", documentation::script);
+    });
     route.get("/brand/logo.png", admin_settings::logo);
     route.get("/brand/favicon.png", admin_settings::favicon);
     route

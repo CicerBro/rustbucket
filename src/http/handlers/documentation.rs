@@ -35,7 +35,6 @@ pub async fn script(request: Request) -> Response {
         ("content-type", "text/javascript; charset=utf-8"),
         ("x-content-type-options", "nosniff"),
         ("vary", "Accept-Encoding"),
-        ("cache-control", "private, max-age=86400"),
     ]);
 
     if gzip {
