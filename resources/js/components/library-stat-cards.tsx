@@ -1,6 +1,6 @@
 import { FileIcon, HardDriveIcon, LinkIcon, SquareCodeIcon, UsersIcon } from 'lucide-react';
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { formatBytes } from '@/lib/format-bytes';
 
 export type LibraryStats = {
@@ -43,14 +43,18 @@ export function LibraryStatCards({
             className="grid grid-cols-2 gap-3 lg:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]"
         >
             {metrics.map(({ label, value, icon: Icon, detail }) => (
-                <Card key={label}>
-                    <CardHeader className="flex items-center justify-between gap-2">
-                        <CardTitle>{label}</CardTitle>
-                        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <Card key={label} size="sm">
+                    <CardHeader className="items-center gap-2">
+                        <CardTitle className="text-sm">{label}</CardTitle>
+                        <CardAction className="grid size-8 place-items-center rounded-lg border border-primary/12 bg-primary/8">
+                            <Icon className="size-4 text-foreground" aria-hidden="true" />
+                        </CardAction>
                     </CardHeader>
-                    <CardContent>
-                        <p className="font-heading text-2xl font-semibold tracking-tight tabular-nums">{value}</p>
-                        {detail && <CardDescription className="mt-1">{detail}</CardDescription>}
+                    <CardContent className="flex flex-col gap-1">
+                        <p className="font-heading text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">
+                            {value}
+                        </p>
+                        {detail && <CardDescription>{detail}</CardDescription>}
                     </CardContent>
                 </Card>
             ))}

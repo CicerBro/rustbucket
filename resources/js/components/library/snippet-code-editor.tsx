@@ -13,38 +13,38 @@ const languageConfig = new Compartment();
 const accessibility = new Compartment();
 const maxLength = 65536;
 
-const editorTheme = EditorView.theme(
-    {
-        '&': { height: '100%', color: 'var(--foreground)' },
-        '&.cm-focused': { outline: 'none' },
-        '.cm-scroller': {
-            overflow: 'auto',
-            overscrollBehavior: 'contain',
-            fontFamily: 'var(--font-mono)',
-            fontSize: '0.875rem',
-            lineHeight: '1.6',
-        },
-        '.cm-content': { caretColor: 'var(--foreground)', padding: '0.5rem 0' },
-        '.cm-line': { padding: '0 0.75rem' },
-        '.cm-gutters': {
-            backgroundColor: 'var(--card)',
-            color: 'var(--muted-foreground)',
-            borderColor: 'var(--border)',
-        },
+const editorTheme = EditorView.theme({
+    '&': { height: '100%', color: 'var(--foreground)' },
+    '&.cm-focused': { outline: 'none' },
+    '.cm-scroller': {
+        overflow: 'auto',
+        overscrollBehavior: 'contain',
+        fontFamily: 'var(--font-mono)',
+        fontSize: '0.875rem',
+        lineHeight: '1.6',
     },
-    { dark: true },
-);
+    '.cm-content': { caretColor: 'var(--foreground)', padding: '0.5rem 0' },
+    '.cm-line': { padding: '0 0.75rem' },
+    '.cm-gutters': {
+        backgroundColor: 'var(--card)',
+        color: 'var(--muted-foreground)',
+        borderColor: 'var(--border)',
+    },
+});
 
 const highlightStyle = HighlightStyle.define([
-    { tag: [tags.comment, tags.docComment], color: '#a5adcb' },
-    { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: '#c6a0f6' },
-    { tag: [tags.string, tags.special(tags.string), tags.regexp], color: '#a6da95' },
-    { tag: [tags.number, tags.bool, tags.null, tags.atom], color: '#f5a97f' },
-    { tag: [tags.typeName, tags.className, tags.namespace, tags.labelName], color: '#eed49f' },
-    { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: '#8aadf4' },
-    { tag: [tags.propertyName, tags.attributeName], color: '#8bd5ca' },
-    { tag: [tags.tagName, tags.heading, tags.invalid], color: '#ed8796' },
-    { tag: [tags.operator, tags.punctuation], color: '#91d7e3' },
+    { tag: [tags.comment, tags.docComment], color: 'light-dark(#555e68, #a5adcb)' },
+    { tag: [tags.keyword, tags.modifier, tags.operatorKeyword], color: 'light-dark(#64419b, #c6a0f6)' },
+    { tag: [tags.string, tags.special(tags.string), tags.regexp], color: 'light-dark(#286638, #a6da95)' },
+    { tag: [tags.number, tags.bool, tags.null, tags.atom], color: 'light-dark(#9c4123, #f5a97f)' },
+    { tag: [tags.typeName, tags.className, tags.namespace, tags.labelName], color: 'light-dark(#795410, #eed49f)' },
+    {
+        tag: [tags.function(tags.variableName), tags.function(tags.propertyName)],
+        color: 'light-dark(#2456a2, #8aadf4)',
+    },
+    { tag: [tags.propertyName, tags.attributeName], color: 'light-dark(#236764, #8bd5ca)' },
+    { tag: [tags.tagName, tags.heading, tags.invalid], color: 'light-dark(#a02846, #ed8796)' },
+    { tag: [tags.operator, tags.punctuation], color: 'light-dark(#24596b, #91d7e3)' },
 ]);
 
 interface Props {

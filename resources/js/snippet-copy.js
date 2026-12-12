@@ -1,52 +1,35 @@
-const button = document.getElementById('copy-snippet-link');
-const link = document.getElementById('snippet-link');
+const button = document.getElementById('copy-snippet-code');
+const code = document.getElementById('snippet-code');
 const status = document.getElementById('copy-snippet-status');
-const snippetButton = document.getElementById('copy-snippet-code');
+const source = JSON.parse(button.dataset.snippetSource);
 let feedbackTimer;
 
-async function copyText(text, onFailure) {
+async function copyCode() {
     clearTimeout(feedbackTimer);
     status.textContent = '';
     try {
-        await navigator.clipboard.writeText(text);
-        status.textContent = 'Copied to clipboard';
-        feedbackTimer = setTimeout(() => {
-            status.textContent = '';
-        }, 2500);
+        await navigator.clipboard.writeText(source);
+        status.textContent = 'Code copied';
     } catch {
-        status.textContent = onFailure();
+        const selection = window.getSelection();
+        if (selection) {
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            selection.removeAllRanges();
+            selection.addRange(range);
+        }
+        status.textContent = selection ? 'Copy the selected code' : 'Could not copy the code';
     }
-}
-
-function copyLink() {
-    return copyText(link.value, () => {
-        link.hidden = false;
-        link.focus();
-        link.select();
-        return 'Copy the selected link';
-    });
+    feedbackTimer = setTimeout(() => {
+        status.textContent = '';
+    }, 2500);
 }
 
 if ('CommandEvent' in window) {
-    link.addEventListener('command', (event) => {
-        if (event.command === '--copy') void copyLink();
+    code.addEventListener('command', (event) => {
+        if (event.command === '--copy') void copyCode();
     });
 } else {
-    button.addEventListener('click', copyLink);
+    button.addEventListener('click', copyCode);
 }
 button.hidden = false;
-
-if (snippetButton) {
-    const source = JSON.parse(snippetButton.dataset.snippetSource);
-    snippetButton.addEventListener('click', () =>
-        copyText(source, () => {
-            const range = document.createRange();
-            range.selectNodeContents(document.getElementById('snippet-code'));
-            const selection = window.getSelection();
-            selection.removeAllRanges();
-            selection.addRange(range);
-            return 'Copy the selected code';
-        }),
-    );
-    snippetButton.hidden = false;
-}

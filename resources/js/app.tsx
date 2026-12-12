@@ -2,12 +2,17 @@ import '../css/app.css';
 import { createInertiaApp, router } from '@inertiajs/react';
 
 import { Toaster } from '@/components/ui/toast';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 void createInertiaApp({
     serverHead: true,
-    withApp: (app) => <Toaster>{app}</Toaster>,
+    withApp: (app) => (
+        <TooltipProvider>
+            <Toaster>{app}</Toaster>
+        </TooltipProvider>
+    ),
     progress: {
-        color: '#61afef',
+        color: 'var(--sidebar-primary)',
     },
 });
 

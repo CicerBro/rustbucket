@@ -1,10 +1,11 @@
 import { Head, usePage } from '@inertiajs/react';
-import { ArrowUpRight, GitFork, LogIn } from 'lucide-react';
+import { ArrowUpRight, BookOpen, GitFork, LogIn, UserPlus } from 'lucide-react';
 
 import { Brand } from '@/components/brand';
 import { ButtonLink } from '@/components/button-link';
 import { GuestUploadBox } from '@/components/guest-upload-box';
 import { buttonVariants } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
 import { UploadBox } from '@/components/upload-box';
 import type { AuthProps } from '@/lib/auth';
 
@@ -47,27 +48,29 @@ export default function Welcome({ repository_url: repositoryUrl, max_file_bytes:
                 </main>
             ) : (
                 <main className="vault-grid flex flex-1 flex-col items-center justify-center gap-6 px-5 py-14">
-                    <div className="flex w-full max-w-lg flex-col items-center gap-5 rounded-2xl bg-background px-6 py-9 text-center sm:px-12">
-                        <img
-                            src={brand?.logo_url ?? '/favicon.svg'}
-                            alt=""
-                            width={64}
-                            height={64}
-                            className="size-16 object-contain"
-                        />
-                        <h1 className="text-4xl font-semibold [overflow-wrap:anywhere] tracking-tight sm:text-6xl">
-                            {name}
-                        </h1>
-                        <p className="text-pretty text-base leading-relaxed text-muted-foreground sm:text-lg">
-                            A private library for files, code snippets, and short links.
-                        </p>
-                        <div className="flex flex-wrap justify-center gap-2">
+                    <Card className="w-full max-w-lg py-8 text-center">
+                        <CardHeader className="place-items-center gap-4">
+                            <img
+                                src={brand?.logo_url ?? '/favicon.svg'}
+                                alt=""
+                                width={64}
+                                height={64}
+                                className="size-16 object-contain"
+                            />
+                            <h1 className="text-4xl font-semibold [overflow-wrap:anywhere] tracking-tight sm:text-6xl">
+                                {name}
+                            </h1>
+                            <CardDescription className="text-pretty text-base leading-relaxed">
+                                A private library for files, code snippets, and short links.
+                            </CardDescription>
+                        </CardHeader>
+                        <CardFooter className="flex-wrap justify-center gap-2">
                             <ButtonLink href="/login">
                                 <LogIn data-icon="inline-start" /> Sign in
                             </ButtonLink>
                             {registrationOpen && (
                                 <ButtonLink href="/register" variant="outline">
-                                    Create an account
+                                    <UserPlus data-icon="inline-start" /> Create an account
                                 </ButtonLink>
                             )}
                             {repositoryUrl && (
@@ -75,23 +78,19 @@ export default function Welcome({ repository_url: repositoryUrl, max_file_bytes:
                                     <GitFork data-icon="inline-start" /> Source repository
                                 </a>
                             )}
-                        </div>
-                    </div>
+                        </CardFooter>
+                    </Card>
                     {guestUploadsEnabled && (
-                        <section
-                            aria-labelledby="guest-upload"
-                            className="flex w-full max-w-lg flex-col gap-4 rounded-2xl border bg-card p-5 sm:p-6"
-                        >
-                            <div className="space-y-1">
-                                <h2 id="guest-upload" className="text-lg font-semibold">
+                        <Card className="w-full max-w-lg">
+                            <CardHeader>
+                                <CardTitle role="heading" aria-level={2}>
                                     Upload a file
-                                </h2>
-                                <p className="text-sm text-muted-foreground">
-                                    An administrator will review your upload.
-                                </p>
-                            </div>
-                            <GuestUploadBox maxFileBytes={maxFileBytes} />
-                        </section>
+                                </CardTitle>
+                            </CardHeader>
+                            <CardContent>
+                                <GuestUploadBox maxFileBytes={maxFileBytes} />
+                            </CardContent>
+                        </Card>
                     )}
                 </main>
             )}
@@ -100,12 +99,12 @@ export default function Welcome({ repository_url: repositoryUrl, max_file_bytes:
                     <span>{name}</span>
                     <div className="flex flex-wrap items-center gap-4">
                         {user && repositoryUrl && (
-                            <a className="hover:underline" href={repositoryUrl}>
-                                Source repository
+                            <a className="flex items-center gap-1.5 hover:underline" href={repositoryUrl}>
+                                <GitFork className="size-3.5" aria-hidden="true" /> Source repository
                             </a>
                         )}
-                        <a className="hover:underline" href="/docs">
-                            API reference
+                        <a className="flex items-center gap-1.5 hover:underline" href="/docs">
+                            <BookOpen className="size-3.5" aria-hidden="true" /> API reference
                         </a>
                     </div>
                 </div>

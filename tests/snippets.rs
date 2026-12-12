@@ -42,7 +42,7 @@ async fn snippets_are_private_until_shared(app: Application) -> laravel::Result<
         .assert_see_html("data-theme=\"Catppuccin Macchiato\"")
         .assert_dont_see("Copy link")
         .assert_dont_see_html("id=\"copy-snippet-code\"")
-        .assert_dont_see("View raw source");
+        .assert_dont_see_html(&format!("href=\"{raw_path}\""));
 
     app.patch(&api_path)
         .acting_as(&owner)
@@ -57,11 +57,15 @@ async fn snippets_are_private_until_shared(app: Application) -> laravel::Result<
         .await
         .assert_ok()
         .assert_header("cache-control", "no-store")
-        .assert_see_html("<span class=\"badge\">Public</span>")
-        .assert_see_html("commandfor=\"snippet-link\"")
+        .assert_header_contains("content-security-policy", "font-src 'self'")
+        .assert_see_html("<meta name=\"color-scheme\" content=\"dark\">")
+        .assert_see_html("<span class=\"badge badge-public\">Public</span>")
+        .assert_see_html(&format!("href=\"{raw_path}\">Raw</a>"))
+        .assert_dont_see("Copy link")
+        .assert_dont_see_html("id=\"snippet-link\"")
+        .assert_see_html("commandfor=\"snippet-code\"")
         .assert_see_html("id=\"copy-snippet-code\"")
         .assert_see_html("aria-label=\"Copy snippet\"")
-        .assert_see_html(&format!("value=\"{preview_url}\""))
         .assert_see_html("<script defer src=\"/s/assets/copy.js\"></script>")
         .assert_see_html("data-theme=\"Catppuccin Macchiato\"")
         .assert_see_html("<span style=")

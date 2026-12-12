@@ -1,4 +1,4 @@
-import { Copy, ShieldCheck } from 'lucide-react';
+import { Copy, RotateCcw, Shield, ShieldCheck, ShieldOff } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useState, type FormEvent } from 'react';
 
@@ -159,7 +159,12 @@ export function TwoFactorSettings() {
                 ) : !panel ? (
                     <>
                         <div className="flex flex-wrap items-center gap-2">
-                            <Badge variant={status.enabled ? 'secondary' : 'outline'}>
+                            <Badge variant={status.enabled ? 'default' : 'outline'}>
+                                {status.enabled ? (
+                                    <ShieldCheck data-icon="inline-start" />
+                                ) : (
+                                    <Shield data-icon="inline-start" />
+                                )}
                                 {status.enabled ? 'Enabled' : 'Disabled'}
                             </Badge>
                             {status.enabled && (
@@ -178,7 +183,7 @@ export function TwoFactorSettings() {
                                         disabled={busy}
                                         onClick={() => showPanel({ kind: 'regenerate' })}
                                     >
-                                        Generate new recovery codes
+                                        <RotateCcw data-icon="inline-start" /> Generate new recovery codes
                                     </Button>
                                     <Button
                                         type="button"
@@ -186,7 +191,7 @@ export function TwoFactorSettings() {
                                         disabled={busy}
                                         onClick={() => showPanel({ kind: 'disable' })}
                                     >
-                                        Turn off
+                                        <ShieldOff data-icon="inline-start" /> Turn off
                                     </Button>
                                 </>
                             ) : (

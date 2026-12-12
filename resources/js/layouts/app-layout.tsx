@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
+import { AppearanceMenu } from '@/components/appearance-menu';
 import { Brand } from '@/components/brand';
 import { ButtonLink } from '@/components/button-link';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -71,12 +72,13 @@ export default function AppLayout({ children }: { children: ReactNode }) {
             <header className="border-b bg-sidebar">
                 <div className="mx-auto flex max-w-[90rem] items-center justify-between gap-3 px-5 py-3.5 sm:px-8">
                     <Brand />
-                    <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+                    <div className="flex min-w-0 shrink-0 items-center gap-2 sm:gap-4">
                         {user && (
                             <ButtonLink href="/settings" variant="ghost" className="hidden max-w-56 min-w-0 sm:flex">
                                 <span className="truncate">{user.name}</span>
                             </ButtonLink>
                         )}
+                        <AppearanceMenu />
                         <Button variant="outline" disabled={signingOut} onClick={() => void signOut()}>
                             <LogOut data-icon="inline-start" />
                             Sign out
@@ -93,10 +95,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
                                 {links.map(({ href, label, icon: Icon }) => (
                                     <ButtonLink
                                         key={href}
-                                        variant={path === href ? 'secondary' : 'ghost'}
+                                        variant="ghost"
                                         href={href}
                                         aria-current={path === href ? 'page' : undefined}
-                                        className="justify-start"
+                                        className="justify-start aria-[current=page]:bg-sidebar-primary/15 aria-[current=page]:text-sidebar-foreground"
                                     >
                                         <Icon data-icon="inline-start" />
                                         {label}

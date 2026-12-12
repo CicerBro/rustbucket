@@ -134,7 +134,16 @@ pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> lar
     let markup = syntax::highlight(&language, &content, theme).await;
     let language_name = syntax::language_name(&language).unwrap_or(&language);
     let settings = InstanceSettings::load().await?;
-    let share_url = is_public.then(|| public_url::to(&format!("/s/{identifier}")));
+    let app = &laravel::config().app;
+    let hot_assets = app
+        .debug
+        .then(|| std::fs::read_to_string(app.public_path("hot")).ok())
+        .flatten();
+    let font_origin = hot_assets
+        .as_deref()
+        .and_then(|value| url::Url::parse(value.trim()).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map(|url| url.origin().ascii_serialization());
     let mut page = view(
         "snippets::show",
         data! {
@@ -146,7 +155,8 @@ pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> lar
             language_name,
             line_count => content.lines().count(),
             is_public,
-            share_url,
+            hot_assets => hot_assets.is_some(),
+            font_origin => &font_origin,
             theme => theme.as_name(),
             palette => syntax::palette(theme),
             content,
@@ -156,12 +166,15 @@ pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> lar
         page = page.with_html("highlighted", Html::raw(markup));
     }
 
-    Ok(page.with_headers([
-        ("cache-control", "no-store"),
-        (
-            "content-security-policy",
-            "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+    let dev_source = font_origin.map(|origin| format!(" {origin}")).unwrap_or_default();
+    Ok(page.with_header(
+        "content-security-policy",
+        format!(
+            "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'{dev_source}; font-src 'self'{dev_source}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         ),
+    )
+    .with_headers([
+        ("cache-control", "no-store"),
         ("referrer-policy", "no-referrer"),
         ("x-content-type-options", "nosniff"),
         ("x-frame-options", "DENY"),

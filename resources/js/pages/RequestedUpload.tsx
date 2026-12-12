@@ -1,7 +1,9 @@
 import { Head, router, usePage } from '@inertiajs/react';
+import { CircleAlert, HardDrive } from 'lucide-react';
 import { useCallback, useState } from 'react';
 
 import { Brand } from '@/components/brand';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { UploadBox } from '@/components/upload-box';
 import { formatBytes } from '@/lib/format-bytes';
 
@@ -35,14 +37,17 @@ export default function RequestedUpload({
             <main className="flex flex-col gap-5">
                 <h1 className="font-heading text-3xl font-semibold tracking-tight sm:text-4xl">Send files</h1>
                 {available && remainingBytes != null && (
-                    <p className="text-sm text-muted-foreground" role="status">
-                        {formatBytes(remainingBytes)} remaining across all files.
-                    </p>
+                    <Alert role="status">
+                        <HardDrive />
+                        <AlertDescription>{formatBytes(remainingBytes)} remaining across all files.</AlertDescription>
+                    </Alert>
                 )}
                 {!available && (
-                    <p className="text-muted-foreground" role="status">
-                        This link has reached its upload limit. Ask the recipient for a new link.
-                    </p>
+                    <Alert role="status">
+                        <CircleAlert />
+                        <AlertTitle>Upload limit reached</AlertTitle>
+                        <AlertDescription>Ask the recipient for a new link.</AlertDescription>
+                    </Alert>
                 )}
                 {(available || hasReceipt) && (
                     <UploadBox

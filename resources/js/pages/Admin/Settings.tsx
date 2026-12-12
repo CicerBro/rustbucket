@@ -1,4 +1,5 @@
 import { Head } from '@inertiajs/react';
+import { DatabaseIcon, FileUpIcon, HardDriveIcon } from 'lucide-react';
 
 import { type InstanceSettings, InstanceSettingsEditor } from '@/components/admin/instance-settings';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -22,9 +23,9 @@ const storageNames: Record<string, string> = {
 
 export default function AdminSettings({ max_file_bytes, settings, storage_driver, database_driver }: SettingsProps) {
     const configuration = [
-        { label: 'Storage backend', value: storageNames[storage_driver] ?? storage_driver },
-        { label: 'Database', value: database_driver === 'sqlite' ? 'SQLite' : database_driver },
-        { label: 'Maximum file size', value: formatBytes(max_file_bytes) },
+        { label: 'Storage backend', value: storageNames[storage_driver] ?? storage_driver, icon: HardDriveIcon },
+        { label: 'Database', value: database_driver === 'sqlite' ? 'SQLite' : database_driver, icon: DatabaseIcon },
+        { label: 'Maximum file size', value: formatBytes(max_file_bytes), icon: FileUpIcon },
     ];
 
     return (
@@ -41,11 +42,16 @@ export default function AdminSettings({ max_file_bytes, settings, storage_driver
                         <CardDescription>Storage and database settings from your server configuration.</CardDescription>
                     </CardHeader>
                     <CardContent>
-                        <dl className="grid grid-cols-2 gap-5 lg:grid-cols-3">
-                            {configuration.map(({ label, value }) => (
-                                <div key={label} className="flex flex-col gap-1">
-                                    <dt className="text-muted-foreground">{label}</dt>
-                                    <dd className="font-medium">{value}</dd>
+                        <dl className="grid gap-3 sm:grid-cols-3">
+                            {configuration.map(({ label, value, icon: Icon }) => (
+                                <div
+                                    key={label}
+                                    className="flex min-w-0 flex-col gap-1.5 rounded-lg border bg-muted/40 p-3"
+                                >
+                                    <dt className="flex items-center gap-2 text-muted-foreground">
+                                        <Icon className="size-4 shrink-0" aria-hidden="true" /> {label}
+                                    </dt>
+                                    <dd className="font-medium wrap-anywhere">{value}</dd>
                                 </div>
                             ))}
                         </dl>

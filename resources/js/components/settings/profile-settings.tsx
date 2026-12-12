@@ -1,4 +1,5 @@
 import { router } from '@inertiajs/react';
+import { SaveIcon } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 
 import { PasswordConfirmationDialog } from '@/components/settings/password-confirmation-dialog';
@@ -77,44 +78,46 @@ export function ProfileSettings({ user }: { user: User }) {
             </CardHeader>
             <CardContent>
                 <form action="/user" method="post" aria-labelledby={`${id}-heading`} onSubmit={submit}>
-                    <FieldGroup className="gap-4">
-                        <Field data-invalid={Boolean(fields.name?.length)} data-disabled={busy}>
-                            <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
-                            <Input
-                                id={`${id}-name`}
-                                name="name"
-                                autoComplete="name"
-                                value={draft.name}
-                                onChange={(event) => edit('name', event.target.value)}
-                                aria-invalid={Boolean(fields.name?.length)}
-                                aria-describedby={fields.name?.length ? `${id}-name-error` : undefined}
-                                disabled={busy}
-                                maxLength={255}
-                                required
-                            />
-                            {fields.name?.length ? (
-                                <FieldError id={`${id}-name-error`}>{fields.name[0]}</FieldError>
-                            ) : null}
-                        </Field>
-                        <Field data-invalid={Boolean(fields.email?.length)} data-disabled={busy}>
-                            <FieldLabel htmlFor={`${id}-email`}>Email address</FieldLabel>
-                            <Input
-                                id={`${id}-email`}
-                                name="email"
-                                type="email"
-                                autoComplete="email"
-                                value={draft.email}
-                                onChange={(event) => edit('email', event.target.value)}
-                                aria-invalid={Boolean(fields.email?.length)}
-                                aria-describedby={fields.email?.length ? `${id}-email-error` : undefined}
-                                disabled={busy}
-                                maxLength={254}
-                                required
-                            />
-                            {fields.email?.length ? (
-                                <FieldError id={`${id}-email-error`}>{fields.email[0]}</FieldError>
-                            ) : null}
-                        </Field>
+                    <FieldGroup className="@container gap-4">
+                        <div className="grid gap-4 @md:grid-cols-2">
+                            <Field data-invalid={Boolean(fields.name?.length)} data-disabled={busy}>
+                                <FieldLabel htmlFor={`${id}-name`}>Name</FieldLabel>
+                                <Input
+                                    id={`${id}-name`}
+                                    name="name"
+                                    autoComplete="name"
+                                    value={draft.name}
+                                    onChange={(event) => edit('name', event.target.value)}
+                                    aria-invalid={Boolean(fields.name?.length)}
+                                    aria-describedby={fields.name?.length ? `${id}-name-error` : undefined}
+                                    disabled={busy}
+                                    maxLength={255}
+                                    required
+                                />
+                                {fields.name?.length ? (
+                                    <FieldError id={`${id}-name-error`}>{fields.name[0]}</FieldError>
+                                ) : null}
+                            </Field>
+                            <Field data-invalid={Boolean(fields.email?.length)} data-disabled={busy}>
+                                <FieldLabel htmlFor={`${id}-email`}>Email address</FieldLabel>
+                                <Input
+                                    id={`${id}-email`}
+                                    name="email"
+                                    type="email"
+                                    autoComplete="email"
+                                    value={draft.email}
+                                    onChange={(event) => edit('email', event.target.value)}
+                                    aria-invalid={Boolean(fields.email?.length)}
+                                    aria-describedby={fields.email?.length ? `${id}-email-error` : undefined}
+                                    disabled={busy}
+                                    maxLength={254}
+                                    required
+                                />
+                                {fields.email?.length ? (
+                                    <FieldError id={`${id}-email-error`}>{fields.email[0]}</FieldError>
+                                ) : null}
+                            </Field>
+                        </div>
                         {error && (
                             <Alert variant="destructive">
                                 <AlertDescription>{error}</AlertDescription>
@@ -122,7 +125,8 @@ export function ProfileSettings({ user }: { user: User }) {
                         )}
                         <div className="flex flex-wrap items-center gap-3">
                             <Button type="submit" disabled={!changed || busy || confirmation !== null}>
-                                {busy && <Spinner data-icon="inline-start" />} Save changes
+                                {busy ? <Spinner data-icon="inline-start" /> : <SaveIcon data-icon="inline-start" />}
+                                Save changes
                             </Button>
                             <p role="status" className="text-sm text-muted-foreground">
                                 {saved ? 'Profile updated.' : ''}

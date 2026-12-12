@@ -1,6 +1,7 @@
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, SearchIcon, XIcon } from 'lucide-react';
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon, SearchIcon, XIcon } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 
+import { FileTypeIcon } from '@/components/library/file-type-icon';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
     AlertDialog,
@@ -14,6 +15,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
@@ -128,7 +130,7 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                     )}
                 </div>
                 <Card>
-                    <CardContent className="flex flex-col gap-4">
+                    <CardContent className="@container flex flex-col gap-4">
                         <div className="flex flex-wrap gap-3">
                             <search>
                                 <form className="flex gap-2" onSubmit={search}>
@@ -179,11 +181,18 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                             </Alert>
                         )}
                         {uploads && uploads.data.length === 0 && (
-                            <p className="py-6 text-center text-sm text-muted-foreground">
-                                {query.q || query.category !== 'all'
-                                    ? 'No matching uploads.'
-                                    : 'No guest uploads to review.'}
-                            </p>
+                            <Empty>
+                                <EmptyHeader>
+                                    <EmptyMedia variant="icon">
+                                        <InboxIcon />
+                                    </EmptyMedia>
+                                    <EmptyTitle>
+                                        {query.q || query.category !== 'all'
+                                            ? 'No matching uploads'
+                                            : 'No guest uploads to review'}
+                                    </EmptyTitle>
+                                </EmptyHeader>
+                            </Empty>
                         )}
                         {!!uploads?.data.length && (
                             <Table aria-label="Quarantined uploads">
@@ -199,23 +208,28 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                                 <TableBody>
                                     {uploads.data.map((upload) => (
                                         <TableRow key={upload.id}>
-                                            <TableCell className="whitespace-normal">
-                                                {upload.is_rejecting ? (
-                                                    <span className="block font-medium wrap-anywhere">
-                                                        {upload.name}
-                                                    </span>
-                                                ) : (
-                                                    <a
-                                                        href={`${endpoint}/${upload.id}/download`}
-                                                        className="font-medium wrap-anywhere hover:underline"
-                                                        download
-                                                    >
-                                                        {upload.name}
-                                                    </a>
-                                                )}
-                                                <span className="block text-xs text-muted-foreground">
-                                                    {upload.mime_type}
-                                                </span>
+                                            <TableCell className="w-full whitespace-normal">
+                                                <div className="flex items-center gap-2.5">
+                                                    <FileTypeIcon name={upload.name} mimeType={upload.mime_type} />
+                                                    <div className="min-w-0">
+                                                        {upload.is_rejecting ? (
+                                                            <span className="block font-medium wrap-anywhere">
+                                                                {upload.name}
+                                                            </span>
+                                                        ) : (
+                                                            <a
+                                                                href={`${endpoint}/${upload.id}/download`}
+                                                                className="font-medium wrap-anywhere hover:underline"
+                                                                download
+                                                            >
+                                                                {upload.name}
+                                                            </a>
+                                                        )}
+                                                        <span className="block text-xs wrap-anywhere text-muted-foreground">
+                                                            {upload.mime_type}
+                                                        </span>
+                                                    </div>
+                                                </div>
                                             </TableCell>
                                             <TableCell>{formatBytes(upload.size)}</TableCell>
                                             <TableCell>
@@ -226,22 +240,25 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                                                             variant="outline"
                                                             disabled={busy}
                                                             aria-label={`Approve ${upload.name}`}
+                                                            title="Approve"
                                                             onClick={() => void review(upload, true)}
-                                                            className="cursor-pointer"
                                                         >
-                                                            <CheckIcon data-icon="inline-start" /> Approve
+                                                            <CheckIcon data-icon="inline-start" />
+                                                            <span className="hidden @md:inline">Approve</span>
                                                         </Button>
                                                     )}
                                                     <Button
                                                         size="sm"
                                                         variant="outline"
                                                         disabled={busy}
-                                                        aria-label={`Reject ${upload.name}`}
+                                                        aria-label={`${upload.is_rejecting ? 'Retry rejection for' : 'Reject'} ${upload.name}`}
+                                                        title={upload.is_rejecting ? 'Retry rejection' : 'Reject'}
                                                         onClick={() => setRejecting(upload)}
-                                                        className="cursor-pointer"
                                                     >
                                                         <XIcon data-icon="inline-start" />
-                                                        {upload.is_rejecting ? 'Retry rejection' : 'Reject'}
+                                                        <span className="hidden @md:inline">
+                                                            {upload.is_rejecting ? 'Retry rejection' : 'Reject'}
+                                                        </span>
                                                     </Button>
                                                 </div>
                                             </TableCell>
@@ -298,6 +315,7 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                                 if (rejecting) void review(rejecting, false);
                             }}
                         >
+                            {busy ? <Spinner data-icon="inline-start" /> : <XIcon data-icon="inline-start" />}
                             Reject
                         </AlertDialogAction>
                     </AlertDialogFooter>

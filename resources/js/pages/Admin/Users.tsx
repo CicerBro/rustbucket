@@ -226,10 +226,9 @@ function AccountTable({
                                         {!account.is_admin && (
                                             <Button
                                                 type="button"
-                                                variant="ghost"
+                                                variant="ghost-destructive"
                                                 size="icon-sm"
                                                 aria-label={`Delete ${account.name}`}
-                                                className="cursor-pointer text-destructive hover:text-destructive"
                                                 onClick={() => onDelete(account)}
                                             >
                                                 <Trash2Icon />
