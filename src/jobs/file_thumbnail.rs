@@ -79,8 +79,8 @@ pub(crate) async fn dispatch(file: &StoredFile) {
     }
 }
 
-pub(crate) fn file_lock(file: &StoredFile) -> laravel::Result<cache::Lock> {
-    Ok(cache::store("database")?.lock(&format!("rustbucket:file:{}", file.storage_key), 2.minutes()))
+pub(crate) fn file_lock(storage_key: &str) -> laravel::Result<cache::Lock> {
+    Ok(cache::store("database")?.lock(&format!("rustbucket:file:{storage_key}"), 2.minutes()))
 }
 
 pub(crate) fn storage_path(file: &StoredFile) -> String {
@@ -112,7 +112,7 @@ pub(crate) async fn store_browser_thumbnail(file: &StoredFile, source: Vec<u8>) 
 async fn save(file: &StoredFile, thumbnail: Vec<u8>, replace_existing: bool) -> laravel::Result<bool> {
     let disk = storage::disk("vault")?;
     let path = storage_path(file);
-    file_lock(file)?
+    file_lock(&file.storage_key)?
         .block(2.seconds())
         .get(async || {
             let exists = StoredFile::query()

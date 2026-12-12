@@ -1,9 +1,9 @@
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::middleware::TrimStrings;
-use laravel::{Application, inertia, model};
+use laravel::{Application, inertia};
 
+use crate::http::guards::ActiveUsers;
 use crate::http::middleware::HandleInertiaRequests;
-use crate::models::User;
 use crate::routes;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -25,8 +25,14 @@ pub fn configure() -> ApplicationBuilder {
             );
             views.namespace("snippets", snippets);
         })
+        .booted(async |_| {
+            tracing::info!(
+                driver = crate::config::filesystems::vault_driver(),
+                "Vault storage configured"
+            );
+        })
         .with_auth(|auth, _| {
-            auth.session::<model::Users<User>>();
+            auth.session::<ActiveUsers>();
         })
         .with_routing(|routing, _| {
             routing.web(routes::web::routes).api(routes::api::routes).health("/up");

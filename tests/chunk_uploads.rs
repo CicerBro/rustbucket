@@ -1,7 +1,8 @@
 use app::actions::chunk_uploads;
-use app::models::{Folder, StoredFile, User};
+use app::models::{Folder, StoredFile, UploadSession, User};
+use laravel::cache;
 use laravel::http::client::Attachment;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::storage;
 use laravel::stream::TryStreamExt;
 use laravel::testing::prelude::*;
@@ -195,5 +196,57 @@ async fn expired_uploads_are_unavailable_and_pruning_removes_staged_parts(app: A
         .await;
     assert!(!staging.directory_exists(&directory).await?);
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn pruning_drains_later_batches_and_retries_blocked_or_failed_sessions(app: Application) -> laravel::Result<()> {
+    let staging = storage::fake("staging")?;
+    let owner = User::factory().create().await?;
+    let expiry = laravel::now().timestamp();
+    for index in 0..201 {
+        let identifier = format!("expired-{index}");
+        create!(UploadSession {
+            user_id: owner.id,
+            identifier,
+            name: "data.bin",
+            size: 4,
+            is_public: false,
+            expires_at: expiry,
+        })
+        .await?;
+    }
+    let lock = cache::store("database")?.lock("rustbucket:upload:expired-0", 10.minutes());
+    assert!(lock.acquire().await?);
+    staging.put("uploads/expired-1", "prevents directory removal").await?;
+    staging.put("uploads/expired-200/part", "data").await?;
+
+    chunk_uploads::prune().await?;
+    assert_eq!(UploadSession::query().count().await?, 2);
+    staging.assert_missing("uploads/expired-200/part").await;
+    let mut locked = UploadSession::query()
+        .filter(UploadSession::identifier.eq("expired-0"))
+        .first_or_fail()
+        .await?;
+    let failed = UploadSession::query()
+        .filter(UploadSession::identifier.eq("expired-1"))
+        .first_or_fail()
+        .await?;
+    assert!(locked.prune_after.is_some_and(|retry| retry > expiry));
+    assert!(failed.prune_after.is_some_and(|retry| retry > expiry));
+
+    update!(locked {
+        expires_at: laravel::now().plus(1.hours())
+    })
+    .await?;
+    assert!(lock.release().await?);
+    staging.delete("uploads/expired-1").await?;
+    chunk_uploads::prune().await?;
+    assert_eq!(UploadSession::query().count().await?, 2);
+
+    app.travel(16.minutes());
+    chunk_uploads::prune().await?;
+    assert_eq!(UploadSession::query().count().await?, 1);
+    assert!(UploadSession::find(locked.id).await?.is_some());
     Ok(())
 }

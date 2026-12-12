@@ -58,6 +58,7 @@ pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Param
 pub async fn show(Params(token): Params<String>) -> laravel::Result<Response> {
     let folder = Folder::query()
         .filter(Folder::share_token.eq(token))
+        .filter(User::active_owner(Folder::user_id))
         .first_or_fail()
         .await?;
     let files = folder

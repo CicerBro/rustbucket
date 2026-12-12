@@ -1,15 +1,19 @@
-use laravel::db;
+use std::future::Future;
+use std::pin::Pin;
+
+use laravel::db::Condition;
 use laravel::model::{create, update};
-use laravel::prelude::ToSpan;
 use laravel::storage::{self, Bytes};
 use laravel::stream::{Stream, TryStreamExt, try_stream};
+use laravel::time::{Dates, ToSpan};
 use laravel::validation::invalid;
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::pending_writes;
 use crate::config::vault::Vault;
 use crate::jobs::file_thumbnail;
-use crate::models::{Folder, InstanceSettings, StoredFile, User};
+use crate::models::{Folder, InstanceSettings, QuarantinedUpload, StoredFile, UploadSession, User};
 use crate::support::file_categories::PreviewKind;
 
 pub struct NewStoredFile<'a> {
@@ -69,53 +73,96 @@ pub async fn store<S>(owner: &User, upload: NewStoredFile<'_>, source: S) -> lar
 where
     S: Stream<Item = laravel::Result<Bytes>> + Send + 'static,
 {
+    store_with_session(owner, upload, source, None).await
+}
+
+pub(crate) async fn store_upload_session<S>(
+    owner: &User,
+    upload: NewStoredFile<'_>,
+    source: S,
+    session_id: u64,
+) -> laravel::Result<StoredFile>
+where
+    S: Stream<Item = laravel::Result<Bytes>> + Send + 'static,
+{
+    store_with_session(owner, upload, source, Some(session_id)).await
+}
+
+async fn store_with_session<S>(
+    owner: &User,
+    upload: NewStoredFile<'_>,
+    source: S,
+    session_id: Option<u64>,
+) -> laravel::Result<StoredFile>
+where
+    S: Stream<Item = laravel::Result<Bytes>> + Send + 'static,
+{
     validate_upload_name(upload.name)?;
     validate_upload_size(upload.size)?;
     upload_folder(owner, upload.folder_id).await?;
 
     let disk = storage::disk("vault")?;
-    let storage_key = new_identifier();
-    let path = format!("files/{storage_key}");
-    let result = async {
-        disk.write_stream(&path, verified_stream(source, upload.size)).await?;
+    let upload = &upload;
+    let publication: Pin<Box<dyn Future<Output = laravel::Result<StoredFile>> + Send + '_>> =
+        Box::pin(pending_writes::publish(
+            None,
+            |storage_key| async move {
+                disk.write_stream(&format!("files/{storage_key}"), verified_stream(source, upload.size))
+                    .await
+            },
+            |storage_key| async move {
+                let owner = User::query()
+                    .filter(User::id.eq(owner.id))
+                    .lock_for_update()
+                    .first_or_fail()
+                    .await?;
+                let session = if let Some(id) = session_id {
+                    let session = UploadSession::query()
+                        .filter(UploadSession::id.eq(id))
+                        .filter(UploadSession::user_id.eq(owner.id))
+                        .filter(UploadSession::identifier.eq(&upload.identifier))
+                        .filter(UploadSession::upload_request_id.is_null())
+                        .filter(UploadSession::completed_at.is_null())
+                        .filter(UploadSession::expires_at.gt(laravel::now().timestamp()))
+                        .lock_for_update()
+                        .first_or_fail()
+                        .await?;
+                    check_quota_with_reservation(&owner, upload.size, QuotaReservation::UploadSession(id)).await?;
+                    Some(session)
+                } else {
+                    check_quota(&owner, upload.size).await?;
+                    None
+                };
+                let folder = upload_folder(&owner, upload.folder_id).await?;
 
-        db::transaction_with_attempts(5, async |_| {
-            let owner = User::query()
-                .filter(User::id.eq(owner.id))
-                .lock_for_update()
-                .first_or_fail()
+                let file = create!(StoredFile {
+                    user_id: owner.id,
+                    identifier: &upload.identifier,
+                    storage_key,
+                    name: upload.name,
+                    mime_type: upload.mime_type.unwrap_or("application/octet-stream"),
+                    size: upload.size,
+                    is_public: upload.is_public,
+                })
                 .await?;
-            check_quota(&owner, upload.size).await?;
-            let folder = upload_folder(&owner, upload.folder_id).await?;
+                if let Some(folder) = folder {
+                    folder.files().attach(file.id).await?;
+                }
+                if let Some(mut session) = session {
+                    let now = laravel::now();
+                    update!(session {
+                        completed_at: now.timestamp(),
+                        expires_at: now.plus(24.hours()),
+                    })
+                    .await?;
+                }
+                Ok(file)
+            },
+        ));
+    let file = publication.await?;
 
-            let file = create!(StoredFile {
-                user_id: owner.id,
-                identifier: upload.identifier.clone(),
-                storage_key: storage_key.clone(),
-                name: upload.name,
-                mime_type: upload.mime_type.unwrap_or("application/octet-stream"),
-                size: upload.size,
-                is_public: upload.is_public,
-            })
-            .await?;
-            if let Some(folder) = folder {
-                folder.files().attach(file.id).await?;
-            }
-            Ok(file)
-        })
-        .await
-    }
-    .await;
-
-    match &result {
-        Ok(file) => file_thumbnail::dispatch(file).await,
-        Err(_) => {
-            if let Err(error) = disk.delete(&path).await {
-                laravel::report(error);
-            }
-        }
-    }
-    result
+    file_thumbnail::dispatch(&file).await;
+    Ok(file)
 }
 
 pub(crate) async fn upload_folder(owner: &User, folder_id: Option<u64>) -> laravel::Result<Option<Folder>> {
@@ -133,14 +180,28 @@ pub(crate) async fn upload_folder(owner: &User, folder_id: Option<u64>) -> larav
 }
 
 pub async fn destroy(file: StoredFile) -> laravel::Result<()> {
-    file_thumbnail::file_lock(&file)?
+    destroy_key(file.id, &file.storage_key).await
+}
+
+pub(crate) async fn destroy_key(id: u64, storage_key: &str) -> laravel::Result<()> {
+    file_thumbnail::file_lock(storage_key)?
         .block(2.seconds())
         .get(async || {
-            let Some(mut file) = StoredFile::find(file.id).await? else {
+            let Some(mut file) = StoredFile::query()
+                .filter(StoredFile::id.eq(id) & StoredFile::storage_key.eq(storage_key))
+                .first()
+                .await?
+            else {
                 return Ok(());
             };
+            if !file.is_deleting {
+                update!(file {
+                    is_deleting: true,
+                    deletion_started_at: laravel::now(),
+                })
+                .await?;
+            }
             let disk = storage::disk("vault")?;
-            update!(file { is_deleting: true }).await?;
             disk.delete(&file_thumbnail::storage_path(&file)).await?;
             disk.delete(&file.storage_path()).await?;
             file.delete().await?;
@@ -170,6 +231,20 @@ fn upload_size_mismatch() -> laravel::Error {
 }
 
 pub(crate) async fn check_quota(owner: &User, size: u64) -> laravel::Result<()> {
+    check_quota_with_reservation(owner, size, QuotaReservation::None).await
+}
+
+pub(crate) enum QuotaReservation {
+    None,
+    UploadSession(u64),
+    QuarantinedUpload(u64),
+}
+
+pub(crate) async fn check_quota_with_reservation(
+    owner: &User,
+    size: u64,
+    reservation: QuotaReservation,
+) -> laravel::Result<()> {
     if owner.is_deleting {
         return Err(laravel::abort_with(409, "This account is being deleted."));
     }
@@ -182,13 +257,32 @@ pub(crate) async fn check_quota(owner: &User, size: u64) -> laravel::Result<()> 
         return Ok(());
     };
 
-    let used: Option<i64> = StoredFile::query()
+    let committed: Option<i64> = StoredFile::query()
         .filter(StoredFile::user_id.eq(owner.id))
         .sum(StoredFile::size)
         .await?;
-    let size = i64::try_from(size)?;
-    if quota <= 0 || size > quota.saturating_sub(used.unwrap_or_default()) {
+
+    let mut pending = QuarantinedUpload::query().filter(QuarantinedUpload::user_id.eq(owner.id));
+    if let QuotaReservation::QuarantinedUpload(id) = reservation {
+        pending = pending.filter(QuarantinedUpload::id.ne(id));
+    }
+    let pending: Option<i64> = pending.sum(QuarantinedUpload::size).await?;
+
+    let mut active = UploadSession::query().filter(UploadSession::user_id.eq(owner.id) & active_reservations());
+    if let QuotaReservation::UploadSession(id) = reservation {
+        active = active.filter(UploadSession::id.ne(id));
+    }
+    let used = active.pluck(UploadSession::size).await?.into_iter().fold(
+        (committed.unwrap_or_default() as u64).saturating_add(pending.unwrap_or_default() as u64),
+        u64::saturating_add,
+    );
+
+    if quota <= 0 || used.saturating_add(size) > quota as u64 {
         invalid!(file => "The upload would exceed your storage quota.");
     }
     Ok(())
+}
+
+pub(super) fn active_reservations() -> Condition {
+    UploadSession::completed_at.is_null() & UploadSession::expires_at.gt(laravel::now().timestamp())
 }

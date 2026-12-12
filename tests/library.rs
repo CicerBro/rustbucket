@@ -1,4 +1,4 @@
-use app::models::{StoredFile, User};
+use app::models::{StoredFile, Tag, User};
 use laravel::model::create;
 use laravel::testing::prelude::*;
 
@@ -6,7 +6,7 @@ use laravel::testing::prelude::*;
 async fn folder_sharing_respects_file_visibility_and_revocation(app: Application) -> laravel::Result<()> {
     let owner = User::factory().create().await?;
     let outsider = User::factory().create().await?;
-    let public = stored_file(&owner, "public.txt", true).await?;
+    let mut public = stored_file(&owner, "public.txt", true).await?;
     let private = stored_file(&owner, "private.txt", false).await?;
     let other = stored_file(&outsider, "other.txt", true).await?;
 
@@ -64,6 +64,17 @@ async fn folder_sharing_respects_file_visibility_and_revocation(app: Application
         .assert_json_path("files.total", 1)
         .assert_json_path("files.data.0.url", public.shared_url().unwrap())
         .assert_json_missing_path("user_id");
+
+    laravel::model::update!(public { is_deleting: true }).await?;
+    app.get(&public_path)
+        .await
+        .assert_ok()
+        .assert_json_path("files.total", 0);
+    app.get(format!("{path}/files"))
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_json_path("total", 1);
 
     app.delete(&share).acting_as(&owner).await.assert_no_content();
     app.get(&public_path).await.assert_not_found();
@@ -133,6 +144,47 @@ async fn tags_are_unique_per_account_and_filter_owned_files(app: Application) ->
         .assert_ok()
         .assert_json_path("total", 0);
     app.assert_database_has("stored_files", json!({ "id": other.id })).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn tag_search_paginates_only_matching_owned_tags(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let outsider = User::factory().create().await?;
+    for index in 0..=50 {
+        create!(Tag {
+            user_id: owner.id,
+            name: format!("Target {index:02}"),
+        })
+        .await?;
+    }
+    create!(Tag {
+        user_id: owner.id,
+        name: "Elsewhere",
+    })
+    .await?;
+    create!(Tag {
+        user_id: outsider.id,
+        name: "Target foreign",
+    })
+    .await?;
+
+    let first = app.get("/library/tags?q=target").acting_as(&owner).await;
+    first
+        .assert_ok()
+        .assert_json_path("total", 51)
+        .assert_json_count_at("data", 50)
+        .assert_json_path("data.0.name", "Target 00");
+    let json = first.json();
+    let next = json["next_page_url"].as_str().unwrap();
+    assert!(next.contains("q=target"));
+    app.get(next)
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_json_count_at("data", 1)
+        .assert_json_path("data.0.name", "Target 50");
 
     Ok(())
 }

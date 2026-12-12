@@ -1,7 +1,9 @@
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, InboxIcon, SearchIcon, XIcon } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 
 import { FileTypeIcon } from '@/components/library/file-type-icon';
+import { fileCategories, type ItemPage } from '@/components/library/items';
+import { useManagerPage } from '@/components/library/manager-list';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
     AlertDialog,
@@ -24,15 +26,6 @@ import { ApiError, requestJson } from '@/lib/api';
 import { formText } from '@/lib/form-data';
 import { formatBytes } from '@/lib/format-bytes';
 
-const categories = [
-    { value: 'all', label: 'All types' },
-    { value: 'images', label: 'Images' },
-    { value: 'video', label: 'Video' },
-    { value: 'audio', label: 'Audio' },
-    { value: 'docs', label: 'Docs' },
-    { value: 'other', label: 'Other' },
-];
-
 interface QuarantinedUpload {
     id: number;
     name: string;
@@ -41,44 +34,18 @@ interface QuarantinedUpload {
     is_rejecting: boolean;
 }
 
-interface UploadPage {
-    data: QuarantinedUpload[];
-    current_page: number;
-    last_page: number;
-}
-
-type Result = { key: string; uploads: UploadPage } | { key: string; message: string };
-
 export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
     const [query, setQuery] = useState({ q: '', category: 'all', page: 1 });
-    const [result, setResult] = useState<Result>();
     const [revision, refetch] = useState(0);
-    const [rejecting, setRejecting] = useState<QuarantinedUpload>();
+    const [rejection, setRejection] = useState<{ page: ItemPage<QuarantinedUpload>; upload: QuarantinedUpload }>();
     const [busy, setBusy] = useState(false);
     const [notice, setNotice] = useState<{ message: string; failed?: boolean }>();
     const params = new URLSearchParams({ q: query.q, page: String(query.page) });
     if (query.category !== 'all') params.set('category', query.category);
-    const queryString = params.toString();
-    const key = `${revision}/${queryString}`;
-
-    useEffect(() => {
-        let current = true;
-        void requestJson<UploadPage>(`${endpoint}/items?${queryString}`).then(
-            (uploads) => {
-                if (current) setResult({ key, uploads });
-            },
-            () => {
-                if (current) setResult({ key, message: 'Could not load quarantined uploads.' });
-            },
-        );
-        return () => {
-            current = false;
-        };
-    }, [endpoint, key, queryString]);
-
-    const resolved = result?.key === key ? result : undefined;
-    const uploads = resolved && 'uploads' in resolved ? resolved.uploads : undefined;
-    const error = resolved && 'message' in resolved ? resolved.message : undefined;
+    const resolved = useManagerPage<QuarantinedUpload>(`${endpoint}/items?${params}`, revision);
+    const uploads = resolved?.page;
+    const error = resolved?.error;
+    const rejecting = rejection && rejection.page === uploads ? rejection.upload : undefined;
 
     function search(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -87,6 +54,7 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
     }
 
     async function review(upload: QuarantinedUpload, approve: boolean) {
+        if (busy) return;
         setBusy(true);
         setNotice(undefined);
         try {
@@ -102,7 +70,7 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                     : `${upload.name} was rejected.`,
             });
             if (uploads?.data.length === 1 && query.page > 1) {
-                setQuery((value) => ({ ...value, page: Math.max(1, value.page - 1) }));
+                setQuery((value) => (value === query ? { ...value, page: value.page - 1 } : value));
             }
         } catch (error) {
             setNotice({
@@ -113,7 +81,7 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                         : 'Could not review the upload.',
             });
         } finally {
-            setRejecting(undefined);
+            setRejection(undefined);
             setBusy(false);
             refetch((value) => value + 1);
         }
@@ -147,7 +115,7 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                                 </form>
                             </search>
                             <Select
-                                items={categories}
+                                items={fileCategories}
                                 value={query.category}
                                 onValueChange={(category) =>
                                     setQuery({ ...query, category: category ?? 'all', page: 1 })
@@ -157,7 +125,7 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    {categories.map(({ value, label }) => (
+                                    {fileCategories.map(({ value, label }) => (
                                         <SelectItem key={value} value={value} className="cursor-pointer">
                                             {label}
                                         </SelectItem>
@@ -253,7 +221,7 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
                                                         disabled={busy}
                                                         aria-label={`${upload.is_rejecting ? 'Retry rejection for' : 'Reject'} ${upload.name}`}
                                                         title={upload.is_rejecting ? 'Retry rejection' : 'Reject'}
-                                                        onClick={() => setRejecting(upload)}
+                                                        onClick={() => setRejection({ page: uploads, upload })}
                                                     >
                                                         <XIcon data-icon="inline-start" />
                                                         <span className="hidden @md:inline">
@@ -298,7 +266,7 @@ export function QuarantinedUploads({ endpoint }: { endpoint: string }) {
             <AlertDialog
                 open={rejecting !== undefined}
                 onOpenChange={(open) => {
-                    if (!open && !busy) setRejecting(undefined);
+                    if (!open && !busy) setRejection(undefined);
                 }}
             >
                 <AlertDialogContent>

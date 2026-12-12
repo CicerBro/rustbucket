@@ -10,7 +10,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
     let stats = LibraryStats::load(Some(user.id)).await?;
     let quota_bytes = match user.quota_bytes {
         Some(quota) => Some(quota),
-        None => InstanceSettings::default_quota_bytes().await?,
+        None => InstanceSettings::for_page().await?.default_quota_bytes,
     };
     let recent_files: Vec<_> = StoredFile::query()
         .filter(StoredFile::user_id.eq(user.id) & StoredFile::is_deleting.eq(false))
@@ -33,6 +33,7 @@ pub async fn show(Authenticated(user): Authenticated<User>) -> laravel::Result<P
 pub(super) struct LibraryStats {
     storage_bytes: i64,
     files: u64,
+    pending_deletions: u64,
     snippets: u64,
     short_links: u64,
 }
@@ -49,9 +50,11 @@ impl LibraryStats {
         }
 
         let storage_bytes: Option<i64> = files.clone().sum(StoredFile::size).await?;
+        let pending_deletions = files.clone().filter(StoredFile::is_deleting.eq(true)).count().await?;
         Ok(Self {
             storage_bytes: storage_bytes.unwrap_or_default(),
             files: files.filter(StoredFile::is_deleting.eq(false)).count().await?,
+            pending_deletions,
             snippets: snippets.count().await?,
             short_links: links.count().await?,
         })

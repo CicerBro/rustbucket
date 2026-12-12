@@ -14,6 +14,9 @@ pub struct UploadSession {
     pub is_public: bool,
     pub expires_at: Timestamp,
     pub completed_at: Option<Timestamp>,
+    #[default]
+    pub staging_released: bool,
+    pub prune_after: Option<Timestamp>,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

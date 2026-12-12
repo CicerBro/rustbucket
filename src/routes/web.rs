@@ -4,9 +4,9 @@ use laravel::prelude::*;
 
 use crate::http::handlers::{
     admin_dashboard, admin_settings, admin_users, api_keys, collections, dashboard, documentation, file_deletions,
-    file_pages, file_thumbnails, files, folder_shares, passkey_sessions, passkeys, password_confirmations, profiles,
-    quarantine, registrations, requested_uploads, sessions, settings, short_links, snippets, two_factor_authentication,
-    two_factor_challenges, upload_request_activations, upload_requests, welcome,
+    file_pages, file_thumbnails, files, folder_files, folder_shares, passkey_sessions, passkeys,
+    password_confirmations, profiles, quarantine, registrations, requested_uploads, sessions, settings, short_links,
+    snippets, two_factor_authentication, two_factor_challenges, upload_request_activations, upload_requests, welcome,
 };
 use crate::http::middleware::{authorize_admin, serve_documentation, validate_upload_request_signature};
 use crate::routes::api;
@@ -155,6 +155,9 @@ pub fn routes(route: &mut Router) {
         .middleware(Throttle::per_minute(240).bucket("library-web"))
         .group(|route| {
             api::library(route);
+            route
+                .put("/folders/{folder}/files", folder_files::update)
+                .middleware(LimitUploads::megabytes(1));
             route
                 .put("/files/{id}/thumbnail", file_thumbnails::store)
                 .middleware(LimitUploads::megabytes(2));

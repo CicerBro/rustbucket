@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
     title: Rustbucket API
-    version: 0.1.0
+    version: 1.1.0
     description: |
         Rustbucket stores files, highlighted code snippets, and short links.
 
@@ -9,6 +9,12 @@ info:
         Save the returned token when it is issued, then send it as `Authorization: Bearer <token>`.
         The same library operations are mounted at `/library` for cookie-authenticated requests
         from the same origin, with Laravel CSRF protection. Session management uses cookies.
+
+        This specification follows the Rustbucket package version. Authenticated API requests
+        share a limit of 240 requests per minute. Browser library requests have a separate limit.
+        On throttling, wait for the number of seconds in Retry-After before retrying a chunk or
+        completion. If a start request returns 429 without that header, finish or cancel an active
+        upload before starting another.
 
         **Upload from ShareX.** Use a custom uploader with a POST request to `/api/files`,
         a multipart form with the field name `file`, and the Authorization header above.
@@ -64,6 +70,14 @@ paths:
                   description: Filter by file category. Omit to include all categories.
                   schema: { type: string, enum: [images, video, audio, docs, other] }
                 - { name: folder_id, in: query, schema: { type: integer } }
+                - name: unfiled
+                  in: query
+                  description: Only include files without folders. Ignored when folder_id is set.
+                  schema: { type: boolean, default: false }
+                - name: exclude_folder_id
+                  in: query
+                  description: Exclude files already in this folder.
+                  schema: { type: integer, minimum: 1 }
                 - { name: tag_id, in: query, schema: { type: integer } }
             responses:
                 '200':
@@ -102,6 +116,7 @@ paths:
                 '401': { $ref: '#/components/responses/Unauthorized' }
                 '413': { description: Upload limit exceeded }
                 '422': { $ref: '#/components/responses/Invalid' }
+                '429': { $ref: '#/components/responses/Throttled' }
     /api/files/{id}:
         parameters: [{ $ref: '#/components/parameters/Id' }]
         get:
@@ -189,7 +204,10 @@ paths:
             responses:
                 '201': { $ref: '#/components/responses/UploadStatus' }
                 '422': { $ref: '#/components/responses/Invalid' }
-                '429': { description: Too many active uploads or requests }
+                '429':
+                    description: Request rate exceeded or eight uploads already active
+                    headers:
+                        Retry-After: { $ref: '#/components/headers/RetryAfter' }
     /api/uploads/{id}:
         parameters: [{ $ref: '#/components/parameters/UploadId' }]
         get:
@@ -199,6 +217,7 @@ paths:
             responses:
                 '200': { $ref: '#/components/responses/UploadStatus' }
                 '404': { $ref: '#/components/responses/NotFound' }
+                '429': { $ref: '#/components/responses/Throttled' }
         delete:
             operationId: cancelUpload
             tags: [Resumable uploads]
@@ -207,6 +226,7 @@ paths:
                 '204': { $ref: '#/components/responses/NoContent' }
                 '404': { $ref: '#/components/responses/NotFound' }
                 '409': { description: Upload is already complete }
+                '429': { $ref: '#/components/responses/Throttled' }
     /api/uploads/{id}/chunks/{index}:
         parameters:
             - { $ref: '#/components/parameters/UploadId' }
@@ -231,6 +251,7 @@ paths:
                 '409': { description: Chunk conflicts with the current upload state }
                 '423': { description: Another operation currently holds the upload lock }
                 '422': { $ref: '#/components/responses/Invalid' }
+                '429': { $ref: '#/components/responses/Throttled' }
     /api/uploads/{id}/completion:
         parameters: [{ $ref: '#/components/parameters/UploadId' }]
         post:
@@ -248,12 +269,15 @@ paths:
                 '422': { description: Destination folder unavailable or storage quota exceeded }
                 '423': { description: Another operation currently holds the upload lock }
                 '503': { description: File assembly timed out and can be retried }
+                '429': { $ref: '#/components/responses/Throttled' }
     /api/folders:
         get:
             operationId: listFolders
             tags: [Folders]
             summary: List folders
-            parameters: [{ $ref: '#/components/parameters/Page' }]
+            parameters:
+                - { $ref: '#/components/parameters/Page' }
+                - { name: q, in: query, schema: { type: string, maxLength: 255 }, description: Search by name }
             responses:
                 '200': { description: Page of folders }
         post:
@@ -364,7 +388,9 @@ paths:
             operationId: listTags
             tags: [Tags]
             summary: List tags
-            parameters: [{ $ref: '#/components/parameters/Page' }]
+            parameters:
+                - { $ref: '#/components/parameters/Page' }
+                - { name: q, in: query, schema: { type: string, maxLength: 255 }, description: Search by name }
             responses:
                 '200': { description: Page of tags }
         post:
@@ -914,8 +940,17 @@ paths:
             security: [session: []]
             tags: [API keys]
             summary: List your API keys
+            parameters:
+                - name: paginated
+                  in: query
+                  description: Return a cursor page of up to 25 keys. Omit for the original array response.
+                  schema: { type: boolean, default: false }
+                - name: cursor
+                  in: query
+                  description: Use the cursor from a pagination link with paginated=true.
+                  schema: { type: string }
             responses:
-                '200': { description: API key metadata }
+                '200': { description: API key metadata as an array or a cursor page }
         post:
             operationId: createApiKey
             security: [session: []]
@@ -1020,6 +1055,15 @@ paths:
             tags: [Administration]
             summary: Delete a regular user and their library
             responses:
+                '202':
+                    description: Account access and public links disabled. Cleanup is pending.
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                required: [is_deleting]
+                                properties:
+                                    is_deleting: { type: boolean, const: true }
                 '204': { $ref: '#/components/responses/NoContent' }
                 '403': { description: Administrator access required or the target is an administrator }
                 '404': { $ref: '#/components/responses/NotFound' }
@@ -1141,7 +1185,15 @@ components:
                         properties:
                             credential:
                                 { type: object, description: JSON returned by the browser's WebAuthn assertion call }
+    headers:
+        RetryAfter:
+            description: Seconds to wait when rate limited. Absent for active session limits.
+            schema: { type: integer, minimum: 0 }
     responses:
+        Throttled:
+            description: Request rate exceeded
+            headers:
+                Retry-After: { $ref: '#/components/headers/RetryAfter' }
         Unauthorized: { description: Authentication required or credential is invalid }
         NotFound: { description: Resource is unavailable }
         Invalid: { description: Validation failed }

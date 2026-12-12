@@ -35,6 +35,7 @@ export type AdminAccount = {
     name: string;
     email: string;
     is_admin: boolean;
+    is_deleting: boolean;
     quota_bytes: number | null;
 };
 
@@ -246,7 +247,7 @@ export function DeleteUserDialog({
 }: {
     user: AdminAccount | null;
     close: () => void;
-    onDeleted: (account: AdminAccount) => void;
+    onDeleted: (account: AdminAccount, pending: boolean) => void;
 }) {
     if (!user) return null;
 
@@ -260,7 +261,7 @@ function UserDeletion({
 }: {
     user: AdminAccount;
     close: () => void;
-    onDeleted: (account: AdminAccount) => void;
+    onDeleted: (account: AdminAccount, pending: boolean) => void;
 }) {
     const cancelRef = useRef<HTMLButtonElement>(null);
     const [deleting, setDeleting] = useState(false);
@@ -271,8 +272,10 @@ function UserDeletion({
         setDeleting(true);
         setError('');
         try {
-            await requestJson(`/admin/users/${user.id}`, { method: 'DELETE' });
-            onDeleted(user);
+            const result = await requestJson<{ is_deleting: true } | undefined>(`/admin/users/${user.id}`, {
+                method: 'DELETE',
+            });
+            onDeleted(user, result?.is_deleting === true);
             close();
         } catch (failure) {
             setError(failure instanceof ApiError ? failure.message : 'The account could not be deleted.');

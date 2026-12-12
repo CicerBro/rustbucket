@@ -1,34 +1,39 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { errorMessage, type ItemPage } from '@/components/library/items';
 import { Button } from '@/components/ui/button';
 import { requestJson } from '@/lib/api';
+import { currentPageResult, type KeyedPage, requestPage } from '@/lib/keyed-page';
 
-export function useManagerPage<T>(path: string | null, revision: number) {
-    const [result, setResult] = useState<{ path: string; revision: number; page?: ItemPage<T>; error?: string }>();
+export function useManagerPage<T>(path: string | null, revision: number, debounce = 0) {
+    const key = useMemo(() => ({ path, revision, debounce }), [path, revision, debounce]);
+    const [result, setResult] = useState<KeyedPage<ItemPage<T>>>();
 
     useEffect(() => {
-        if (!path) return;
+        if (!key.path) return;
+        const { path, debounce } = key;
+        return requestPage(
+            key,
+            (signal) => requestJson<ItemPage<T>>(path, { signal }),
+            setResult,
+            errorMessage,
+            debounce,
+        );
+    }, [key]);
 
-        let active = true;
-        const timer = window.setTimeout(() => {
-            void requestJson<ItemPage<T>>(path).then(
-                (page) => {
-                    if (active) setResult({ path, revision, page });
-                },
-                (failure: unknown) => {
-                    if (active) setResult({ path, revision, error: errorMessage(failure) });
-                },
-            );
-        }, 180);
-        return () => {
-            active = false;
-            window.clearTimeout(timer);
-        };
-    }, [path, revision]);
+    const visible = currentPageResult(result, key);
+    if (!visible) return undefined;
 
-    return result?.path === path && result.revision === revision ? result : undefined;
+    function updatePage(update: (page: ItemPage<T>) => ItemPage<T>) {
+        setResult((result) => {
+            const visible = currentPageResult(result, key);
+            if (!visible?.page) return result;
+            return { key, page: update(visible.page) };
+        });
+    }
+
+    return { ...visible, updatePage };
 }
 
 export function ManagerPagination({

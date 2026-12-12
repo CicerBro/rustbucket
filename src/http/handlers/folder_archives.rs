@@ -4,11 +4,14 @@ use laravel::stream::StreamExt;
 use tokio_util::io::ReaderStream;
 
 use crate::actions::folder_archives;
-use crate::models::{Folder, InstanceSettings, User};
+use crate::models::{Folder, InstanceSetting, User};
 
 pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Response> {
     let folder = Folder::owned_or_fail(&user, id).await?;
-    if !InstanceSettings::load().await?.folder_zip_enabled {
+    if !InstanceSetting::find_or_fail(InstanceSetting::ID)
+        .await?
+        .folder_zip_enabled
+    {
         return Err(laravel::abort_with(403, "Folder ZIP downloads are disabled."));
     }
 

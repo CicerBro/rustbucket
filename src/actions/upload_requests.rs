@@ -10,6 +10,7 @@ use laravel::time::Timestamp;
 use laravel::validation::invalid;
 use serde::Serialize;
 
+use super::files::QuotaReservation;
 use super::{chunk_uploads, files};
 use crate::config::vault::Vault;
 use crate::models::{QuarantinedUpload, UploadRequest, UploadSession, User};
@@ -24,9 +25,11 @@ pub struct UploadStarted {
 }
 
 pub fn max_file_bytes() -> u64 {
-    laravel::config()
-        .section::<Vault>()
+    let config = laravel::config();
+    let vault = config.section::<Vault>();
+    vault
         .upload_request_max_file_bytes
+        .min(vault.max_staging_bytes_per_owner)
         .min(i64::MAX as u64 / MAX_ACTIVE_UPLOADS)
 }
 
@@ -43,7 +46,7 @@ pub async fn start(token: &str, name: &str, size: u64) -> laravel::Result<Upload
         let now = laravel::now();
         let active = UploadSession::query()
             .filter(UploadSession::user_id.eq(owner.id) & UploadSession::upload_request_id.is_not_null())
-            .filter(UploadSession::completed_at.is_null() & UploadSession::expires_at.gt(now.timestamp()));
+            .filter(files::active_reservations());
         if active.clone().count().await? >= MAX_ACTIVE_UPLOADS {
             return Err(laravel::abort_with(
                 429,
@@ -54,19 +57,8 @@ pub async fn start(token: &str, name: &str, size: u64) -> laravel::Result<Upload
         let reserved = active.clone().filter(UploadSession::upload_request_id.eq(link.id));
         check_capacity(&link, &reserved.get().await?, size)?;
 
-        let staging_bytes: Option<i64> = active.sum(UploadSession::size).await?;
-        let pending_bytes: Option<i64> = QuarantinedUpload::query()
-            .filter(QuarantinedUpload::user_id.eq(owner.id))
-            .sum(QuarantinedUpload::size)
-            .await?;
-        files::check_quota(
-            &owner,
-            (staging_bytes.unwrap_or_default() as u64)
-                .saturating_add(pending_bytes.unwrap_or_default() as u64)
-                .saturating_add(size)
-                .min(i64::MAX as u64),
-        )
-        .await?;
+        files::check_quota(&owner, size).await?;
+        chunk_uploads::check_staging_budget(owner.id, size).await?;
 
         create!(UploadSession {
             user_id: owner.id,
@@ -109,15 +101,19 @@ pub async fn complete(token: &str, id: &str) -> laravel::Result<()> {
                     let owner = lock_owner(session.user_id).await?;
                     let mut link = lock_link(session.upload_request_id.or_abort(404)?).await?;
                     let active = UploadSession::query()
-                        .filter(
-                            UploadSession::id.eq(session.id) & UploadSession::expires_at.gt(laravel::now().timestamp()),
-                        )
+                        .filter(UploadSession::id.eq(session.id) & files::active_reservations())
                         .exists()
                         .await?;
                     if !active {
                         return Err(laravel::abort_with(410, "This upload has expired."));
                     }
                     check_capacity(&link, &[], session.size)?;
+                    files::check_quota_with_reservation(
+                        &owner,
+                        session.size,
+                        QuotaReservation::UploadSession(session.id),
+                    )
+                    .await?;
 
                     create!(QuarantinedUpload {
                         user_id: owner.id,
@@ -227,7 +223,7 @@ pub async fn reactivate(owner: &User, id: u64, days: u32) -> laravel::Result<()>
 
 pub async fn open_link(token: &str) -> laravel::Result<UploadRequest> {
     let link = UploadRequest::query()
-        .filter(UploadRequest::token.eq(token))
+        .filter(UploadRequest::token.eq(token) & User::active_owner(UploadRequest::user_id))
         .first_or_fail()
         .await?;
     check_open(&link)?;
@@ -260,7 +256,7 @@ where
 
 async fn lock_owner(id: u64) -> laravel::Result<User> {
     User::query()
-        .filter(User::id.eq(id) & User::is_deleting.eq(false))
+        .filter(User::id.eq(id) & User::can_access())
         .lock_for_update()
         .first_or_fail()
         .await

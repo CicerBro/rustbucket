@@ -1,5 +1,8 @@
-import { useState, type FormEvent } from 'react';
-import { errorMessage, type FileItem, type Tag } from '@/components/library/items';
+import { useId, useState, type FormEvent } from 'react';
+
+import { errorMessage, tagsEndpoint, type FileItem, type Tag } from '@/components/library/items';
+import { useManagerPage } from '@/components/library/manager-list';
+import { mergeSelectedOptions, optionSearchPath } from '@/components/library/selector-options';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -19,30 +22,35 @@ import { ApiError, requestJson } from '@/lib/api';
 
 export function FileTagEditor({
     file,
-    tags,
     close,
-    onCreated,
     onChanged,
 }: {
     file: FileItem;
-    tags: Tag[];
     close: () => void;
-    onCreated: (tag: Tag) => void;
     onChanged: () => void;
 }) {
-    const [assigned, setAssigned] = useState(() => new Set(file.tags.map((tag) => tag.id)));
+    const fieldId = useId();
+    const [assignments, setAssignments] = useState(
+        () => new Map(file.tags.map((tag) => [tag.id, { tag, checked: true }])),
+    );
+    const [search, setSearch] = useState('');
     const [name, setName] = useState('');
     const [pending, setPending] = useState(false);
     const [error, setError] = useState('');
+    const [revision, setRevision] = useState(0);
+    const result = useManagerPage<Tag>(optionSearchPath(tagsEndpoint, search), revision, 180);
+    const tags = mergeSelectedOptions(
+        [...assignments.values()].map(({ tag }) => tag),
+        result?.page?.data ?? [],
+    );
+
+    function keepAssignment(tag: Tag, checked: boolean) {
+        setAssignments((current) => new Map(current).set(tag.id, { tag, checked }));
+    }
 
     async function updateAssignment(tag: Tag, checked: boolean) {
-        await requestJson(`/library/tags/${tag.id}/files/${file.id}`, { method: checked ? 'PUT' : 'DELETE' });
-        setAssigned((previous) => {
-            const next = new Set(previous);
-            if (checked) next.add(tag.id);
-            else next.delete(tag.id);
-            return next;
-        });
+        await requestJson(`${tagsEndpoint}/${tag.id}/files/${file.id}`, { method: checked ? 'PUT' : 'DELETE' });
+        keepAssignment(tag, checked);
         onChanged();
     }
 
@@ -67,8 +75,9 @@ export function FileTagEditor({
         if (!tagName) return;
 
         void changeTags(async () => {
-            const tag = await requestJson<Tag>('/library/tags', { method: 'POST', body: { name: tagName } });
-            onCreated(tag);
+            const tag = await requestJson<Tag>(tagsEndpoint, { method: 'POST', body: { name: tagName } });
+            keepAssignment(tag, false);
+            setRevision((value) => value + 1);
             setName('');
             await updateAssignment(tag, true);
         });
@@ -86,20 +95,33 @@ export function FileTagEditor({
                     <DialogTitle>File tags</DialogTitle>
                     <DialogDescription className="wrap-anywhere">{file.name}</DialogDescription>
                 </DialogHeader>
+                <Input
+                    type="search"
+                    aria-label="Search tags"
+                    placeholder="Search tags"
+                    value={search}
+                    maxLength={255}
+                    onChange={(event) => setSearch(event.target.value)}
+                />
+                <div role="status" className="text-sm text-muted-foreground empty:hidden">
+                    {!result && 'Loading tags…'}
+                    {result?.page?.data.length === 0 && 'No matching tags'}
+                    {(result?.page?.last_page ?? 0) > 1 && 'Search to narrow the results.'}
+                </div>
                 {tags.length > 0 && (
                     <fieldset disabled={pending} className="flex max-h-56 flex-col gap-3 overflow-y-auto p-1">
-                        <legend className="sr-only">Assigned tags</legend>
+                        <legend className="sr-only">Available and assigned tags</legend>
                         {tags.map((tag) => (
                             <Field key={tag.id} orientation="horizontal">
                                 <Checkbox
-                                    id={`file-tag-${tag.id}`}
+                                    id={`${fieldId}-tag-${tag.id}`}
                                     className="cursor-pointer"
-                                    checked={assigned.has(tag.id)}
+                                    checked={assignments.get(tag.id)?.checked ?? false}
                                     disabled={pending}
                                     onCheckedChange={(checked) => void changeTags(() => updateAssignment(tag, checked))}
                                 />
                                 <FieldLabel
-                                    htmlFor={`file-tag-${tag.id}`}
+                                    htmlFor={`${fieldId}-tag-${tag.id}`}
                                     className="min-w-0 cursor-pointer wrap-anywhere"
                                 >
                                     {tag.name}
@@ -110,10 +132,10 @@ export function FileTagEditor({
                 )}
                 <form onSubmit={createTag}>
                     <Field>
-                        <FieldLabel htmlFor="file-tag-name">New tag name</FieldLabel>
+                        <FieldLabel htmlFor={`${fieldId}-name`}>New tag name</FieldLabel>
                         <div className="flex gap-2">
                             <Input
-                                id="file-tag-name"
+                                id={`${fieldId}-name`}
                                 value={name}
                                 maxLength={80}
                                 onChange={(event) => setName(event.target.value)}
@@ -126,9 +148,9 @@ export function FileTagEditor({
                         </div>
                     </Field>
                 </form>
-                {error && (
-                    <Alert variant="destructive">
-                        <AlertDescription>{error}</AlertDescription>
+                {(error || result?.error) && (
+                    <Alert variant="destructive" role="alert">
+                        <AlertDescription>{error || result?.error}</AlertDescription>
                     </Alert>
                 )}
                 <DialogFooter>

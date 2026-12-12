@@ -4,23 +4,19 @@ import {
     type PublicKeyCredentialCreationOptionsJSON,
 } from '@simplewebauthn/browser';
 import { Copy, Fingerprint, KeyRound, Plus } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type FormEvent } from 'react';
 
+import {
+    CredentialList,
+    DateLabel,
+    useCredentialList,
+    type Credential,
+    type CredentialPage,
+} from '@/components/settings/credential-list';
 import { PasswordConfirmationDialog } from '@/components/settings/password-confirmation-dialog';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
-import {
-    AlertDialog,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import { Empty, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
@@ -30,9 +26,7 @@ import { notifyCopied } from '@/lib/toast';
 
 const passkeysPath = '/user/passkeys';
 const apiKeysPath = '/user/api-keys';
-const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
-type Credential = { id: number; name: string; created_at: string };
 type Passkey = Credential & { last_used_at: string | null };
 type ApiKey = Credential & { expires_at: string };
 type IssuedKey = { api_key: ApiKey; token: string };
@@ -40,36 +34,14 @@ type Section = 'passkeys' | 'keys';
 type Operation = { section: Section; run: () => Promise<void> };
 type Notice = { section: Section; message: string; failed?: boolean };
 
-function useCredentialList<T extends Credential>(path: string) {
-    const [items, setItems] = useState<T[] | undefined>();
-    const [failed, setFailed] = useState(false);
-    const [attempt, setAttempt] = useState(0);
+async function fetchPasskeys(_cursor: string | null, signal: AbortSignal): Promise<CredentialPage<Passkey>> {
+    return { data: await requestJson<Passkey[]>(passkeysPath, { signal }), next_cursor: null };
+}
 
-    useEffect(() => {
-        let active = true;
-        requestJson<T[]>(path).then(
-            (records) => {
-                if (active) setItems(records);
-            },
-            () => {
-                if (active) setFailed(true);
-            },
-        );
-        return () => {
-            active = false;
-        };
-    }, [path, attempt]);
-
-    return {
-        items,
-        failed,
-        retry: () => {
-            setFailed(false);
-            setAttempt((previous) => previous + 1);
-        },
-        add: (record: T) => setItems((previous) => [record, ...(previous ?? [])]),
-        remove: (id: number) => setItems((previous) => previous?.filter((item) => item.id !== id)),
-    };
+function fetchApiKeys(cursor: string | null, signal: AbortSignal) {
+    const params = new URLSearchParams({ paginated: '1' });
+    if (cursor) params.set('cursor', cursor);
+    return requestJson<CredentialPage<ApiKey>>(`${apiKeysPath}?${params}`, { signal });
 }
 
 function subscribeToBrowserSupport() {
@@ -77,8 +49,8 @@ function subscribeToBrowserSupport() {
 }
 
 export function SecuritySettings({ passkeysEnabled }: { passkeysEnabled: boolean }) {
-    const passkeys = useCredentialList<Passkey>(passkeysPath);
-    const keys = useCredentialList<ApiKey>(apiKeysPath);
+    const passkeys = useCredentialList(fetchPasskeys);
+    const keys = useCredentialList(fetchApiKeys);
     const webAuthn = useSyncExternalStore(subscribeToBrowserSupport, browserSupportsWebAuthn, () => false);
     const [activeSection, setActiveSection] = useState<Section | null>(null);
     const busy = activeSection !== null;
@@ -283,7 +255,7 @@ export function SecuritySettings({ passkeysEnabled }: { passkeysEnabled: boolean
                             <Button
                                 type="submit"
                                 className="self-start"
-                                disabled={busy || keys.items === undefined || issued !== null}
+                                disabled={busy || keys.loadingMore || keys.items === undefined || issued !== null}
                             >
                                 {activeSection === 'keys' && !confirmation ? (
                                     <Spinner data-icon="inline-start" />
@@ -307,140 +279,6 @@ export function SecuritySettings({ passkeysEnabled }: { passkeysEnabled: boolean
                 />
             )}
         </>
-    );
-}
-
-function CredentialList<T extends Credential>({
-    items,
-    failed,
-    retry,
-    label,
-    icon,
-    details,
-    disabled,
-    onRemove,
-}: {
-    items: T[] | undefined;
-    failed: boolean;
-    retry: () => void;
-    label: string;
-    icon: ReactNode;
-    details: (credential: T) => ReactNode;
-    disabled: boolean;
-    onRemove: (credential: T) => void;
-}) {
-    if (failed) {
-        return (
-            <Alert variant="destructive">
-                <AlertDescription className="flex flex-col items-start gap-2">
-                    <span>Could not load {label}.</span>
-                    <Button type="button" variant="outline" size="sm" onClick={retry}>
-                        Try again
-                    </Button>
-                </AlertDescription>
-            </Alert>
-        );
-    }
-
-    if (!items) {
-        return (
-            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Spinner /> Loading {label}…
-            </p>
-        );
-    }
-
-    if (items.length === 0) {
-        return (
-            <Empty className="p-3 md:p-3">
-                <EmptyHeader>
-                    <EmptyTitle>No {label} yet</EmptyTitle>
-                </EmptyHeader>
-            </Empty>
-        );
-    }
-
-    return (
-        <ul className="divide-y">
-            {items.map((record) => (
-                <li key={record.id} className="flex items-center gap-3 py-3">
-                    <span aria-hidden="true" className="shrink-0 text-muted-foreground">
-                        {icon}
-                    </span>
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
-                        <p className="break-words text-sm font-medium">{record.name}</p>
-                        <p className="text-xs text-muted-foreground">{details(record)}</p>
-                    </div>
-                    <RevokeButton
-                        credential={record}
-                        isPasskey={label === 'passkeys'}
-                        disabled={disabled}
-                        onRemove={() => onRemove(record)}
-                    />
-                </li>
-            ))}
-        </ul>
-    );
-}
-
-function RevokeButton({
-    credential,
-    isPasskey,
-    disabled,
-    onRemove,
-}: {
-    credential: Credential;
-    isPasskey: boolean;
-    disabled: boolean;
-    onRemove: () => void;
-}) {
-    const [open, setOpen] = useState(false);
-    const cancel = useRef<HTMLButtonElement>(null);
-    const action = isPasskey ? 'Remove' : 'Revoke';
-    const kind = isPasskey ? 'passkey' : 'API key';
-
-    return (
-        <AlertDialog open={open} onOpenChange={setOpen}>
-            <AlertDialogTrigger
-                disabled={disabled}
-                render={
-                    <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={disabled}
-                        aria-label={`${action} ${credential.name}`}
-                    />
-                }
-            >
-                {action}
-            </AlertDialogTrigger>
-            <AlertDialogContent initialFocus={cancel}>
-                <AlertDialogHeader>
-                    <AlertDialogTitle>
-                        {action} {kind}?
-                    </AlertDialogTitle>
-                    <AlertDialogDescription>
-                        {isPasskey
-                            ? `“${credential.name}” will no longer sign in to this account.`
-                            : `Clients using “${credential.name}” will lose access immediately.`}
-                    </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                    <AlertDialogCancel ref={cancel}>Cancel</AlertDialogCancel>
-                    <Button
-                        type="button"
-                        variant="destructive"
-                        onClick={() => {
-                            setOpen(false);
-                            onRemove();
-                        }}
-                    >
-                        {action} {kind}
-                    </Button>
-                </AlertDialogFooter>
-            </AlertDialogContent>
-        </AlertDialog>
     );
 }
 
@@ -492,10 +330,6 @@ function OperationNotice({ notice }: { notice: Notice }) {
             {notice.message}
         </p>
     );
-}
-
-function DateLabel({ value }: { value: string }) {
-    return <time dateTime={value}>{dates.format(new Date(value))}</time>;
 }
 
 function errorMessage(error: unknown) {

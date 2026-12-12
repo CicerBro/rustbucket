@@ -2,7 +2,9 @@ use laravel::db;
 use laravel::http::{Created, IntoResponse, NoContent};
 use laravel::model::create;
 use laravel::prelude::*;
+use laravel::time::Timestamp;
 use laravel::validation::InvalidInput;
+use serde::Serialize;
 use serde_json::Value;
 use webauthn_rs::prelude::{Passkey as WebauthnPasskey, PasskeyRegistration, RegisterPublicKeyCredential, Uuid};
 
@@ -20,11 +22,29 @@ pub struct Registration {
     credential: Value,
 }
 
+#[derive(db::FromRow, Serialize)]
+struct PasskeyMetadata {
+    id: u64,
+    user_id: u64,
+    name: String,
+    last_used_at: Option<Timestamp>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
-    let passkeys = Passkey::query()
+    let passkeys = db::table("passkeys")
+        .select((
+            Passkey::id,
+            Passkey::user_id,
+            Passkey::name,
+            Passkey::last_used_at,
+            Passkey::created_at,
+            Passkey::updated_at,
+        ))
         .filter(Passkey::user_id.eq(user.id))
         .order_by(Passkey::id.desc())
-        .get()
+        .get::<PasskeyMetadata>()
         .await?;
 
     Ok(Json(passkeys).with_header("cache-control", "no-store"))
@@ -34,10 +54,13 @@ pub async fn create(Authenticated(user): Authenticated<User>, session: Session) 
     password_confirmations::require(&session, &user)?;
     let party = relying_party()?;
     let handle = user_handle(&user).await?;
-    let exclusions = Passkey::query().filter(Passkey::user_id.eq(user.id)).get().await?;
+    let exclusions = db::table("passkeys")
+        .filter(Passkey::user_id.eq(user.id))
+        .pluck::<Value>(Passkey::credential)
+        .await?;
     let credentials = exclusions
         .into_iter()
-        .map(|record| serde_json::from_value::<WebauthnPasskey>(record.credential).map(|key| key.cred_id().clone()))
+        .map(|credential| serde_json::from_value::<WebauthnPasskey>(credential).map(|key| key.cred_id().clone()))
         .collect::<Result<Vec<_>, _>>()?;
     let (options, state) = party
         .start_passkey_registration(handle, &user.email, &user.name, Some(credentials))

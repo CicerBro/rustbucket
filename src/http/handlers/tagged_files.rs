@@ -1,8 +1,8 @@
-use laravel::db;
 use laravel::http::NoContent;
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
 
+use super::files::attach_available;
 use crate::actions::files::FileResource;
 use crate::models::{StoredFile, Tag, User};
 
@@ -14,7 +14,7 @@ pub async fn index(
     let files = tag
         .files()
         .query()
-        .filter(StoredFile::user_id.eq(user.id) & StoredFile::is_deleting.eq(false))
+        .filter(StoredFile::available_to(user.id))
         .order_by(StoredFile::id.desc())
         .paginate(50)
         .await?;
@@ -27,13 +27,7 @@ pub async fn store(
     Params((tag_id, file_id)): Params<(u64, u64)>,
 ) -> laravel::Result<NoContent> {
     let tag = Tag::owned_or_fail(&user, tag_id).await?;
-    let file = StoredFile::available_or_fail(&user, file_id).await?;
-
-    if let Err(error) = tag.files().attach(file.id).await
-        && !db::is_unique_violation(&error)
-    {
-        return Err(error);
-    }
+    attach_available(tag.files(), &user, file_id).await?;
 
     Ok(NoContent)
 }

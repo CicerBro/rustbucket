@@ -54,7 +54,7 @@ pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Regis
 }
 
 async fn ensure_open() -> laravel::Result<()> {
-    if !InstanceSettings::load().await?.registration_available().await? {
+    if !InstanceSettings::registration_available().await? {
         return Err(laravel::abort_with(404, "Registration is closed."));
     }
 

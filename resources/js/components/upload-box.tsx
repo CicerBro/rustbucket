@@ -4,62 +4,38 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { ButtonLink } from '@/components/button-link';
 import { FileTypeIcon } from '@/components/library/file-type-icon';
-import type { PreviewKind } from '@/components/library/items';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { ApiError, requestJson } from '@/lib/api';
+import { uploadFile, type StoredFile, type UploadTransfer } from '@/components/upload-transport';
+import { ApiError } from '@/lib/api';
 import { formatBytes } from '@/lib/format-bytes';
 import { notifyCopied } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 import { captureVideoThumbnail, storeVideoThumbnail } from '@/lib/video-thumbnail';
 
-const multipartLimit = 63 * 1024 * 1024;
 const visibilityOptions = [
     { value: 'private', label: 'Private' },
     { value: 'public', label: 'Public' },
 ] as const;
 
-interface StoredFile {
-    id: number;
-    url: string | null;
-    preview_kind: PreviewKind | null;
-}
-
-interface UploadSession {
-    id: string;
-    chunk_size: number;
-    chunk_count: number;
-    received_chunks: number[];
-}
-
 type UploadState =
     | { status: 'queued' }
-    | { status: 'uploading'; progress?: number }
+    | { status: 'uploading' | 'waiting'; progress?: number }
+    | { status: 'paused' }
     | { status: 'complete'; file: StoredFile | null }
     | { status: 'failed'; message: string; retryable?: false };
 
-interface Upload {
+interface Upload extends UploadTransfer {
     id: number;
-    source: File;
-    isPublic: boolean;
-    folderId: number | null;
-    session?: string;
-    requested?: { id: string; chunk_size: number; nextChunk: number };
     state: UploadState;
 }
 
 function fileSelectionKey(file: File) {
     return JSON.stringify([file.name, file.size, file.lastModified, file.type, file.webkitRelativePath]);
-}
-
-function formWithFile(file: Blob, name: string) {
-    const form = new FormData();
-    form.set('file', file, name);
-    return form;
 }
 
 async function saveVideoThumbnail(file: StoredFile, source: File) {
@@ -73,102 +49,12 @@ async function saveVideoThumbnail(file: StoredFile, source: File) {
     }
 }
 
-async function uploadFile(
-    upload: Upload,
-    guest: boolean,
-    requestUrl: string | undefined,
-    progress: (value: number) => void,
-): Promise<StoredFile | null> {
-    const { source, isPublic, folderId } = upload;
-
-    if (requestUrl) {
-        await uploadForRequest(upload, requestUrl, progress);
-        return null;
+function uploadErrorMessage(error: unknown) {
+    if (!(error instanceof ApiError)) return 'Upload failed. Check your connection and try again.';
+    if (error.status === 429 && error.retryAfterSeconds !== undefined) {
+        return 'Too many upload requests. Wait before retrying.';
     }
-
-    if (guest) {
-        await requestJson('/uploads/guest', {
-            method: 'POST',
-            body: formWithFile(source, source.name),
-        });
-        return null;
-    }
-
-    if (source.size <= multipartLimit) {
-        const form = formWithFile(source, source.name);
-        form.set('is_public', isPublic ? '1' : '0');
-        if (folderId !== null) form.set('folder_id', String(folderId));
-        return requestJson<StoredFile>('/library/files', { method: 'POST', body: form });
-    }
-
-    async function startSession() {
-        const session = await requestJson<UploadSession>('/library/uploads', {
-            method: 'POST',
-            body: { name: source.name, size: source.size, is_public: isPublic, folder_id: folderId },
-        });
-        upload.session = session.id;
-        return session;
-    }
-
-    let session: UploadSession;
-    if (upload.session) {
-        try {
-            session = await requestJson<UploadSession>(`/library/uploads/${upload.session}`);
-        } catch (error) {
-            if (!(error instanceof ApiError) || error.status !== 404) throw error;
-            session = await startSession();
-        }
-    } else {
-        session = await startSession();
-    }
-
-    const received = new Set(session.received_chunks);
-    for (let index = 0; index < session.chunk_count; index += 1) {
-        const end = Math.min((index + 1) * session.chunk_size, source.size);
-        if (!received.has(index)) {
-            const chunk = source.slice(index * session.chunk_size, end);
-            await requestJson(`/library/uploads/${session.id}/chunks/${index}`, {
-                method: 'PUT',
-                body: formWithFile(chunk, source.name),
-            });
-        }
-        progress(Math.min(99, Math.floor((end / source.size) * 100)));
-    }
-
-    return requestJson<StoredFile>(`/library/uploads/${session.id}/completion`, { method: 'POST' });
-}
-
-async function uploadForRequest(upload: Upload, url: string, progress: (value: number) => void) {
-    const { source } = upload;
-    if (!upload.requested) {
-        const session = await requestJson<{ id: string; chunk_size: number }>(url, {
-            method: 'POST',
-            body: { name: source.name, size: source.size },
-        });
-        upload.requested = { ...session, nextChunk: 0 };
-    }
-
-    const session = upload.requested;
-    const chunkCount = Math.ceil(source.size / session.chunk_size);
-    for (let index = session.nextChunk; index < chunkCount; index += 1) {
-        const start = index * session.chunk_size;
-        const end = Math.min(start + session.chunk_size, source.size);
-        progress((start / source.size) * 99);
-        const form = formWithFile(source.slice(start, end), source.name);
-        form.set('index', String(index));
-        form.set('id', session.id);
-        try {
-            await requestJson(url, { method: 'PUT', body: form });
-        } catch (error) {
-            if (!(error instanceof ApiError) || error.status !== 429) throw error;
-            const delay = Math.min(60, Math.max(1, error.retryAfterSeconds || 60));
-            await new Promise((resolve) => setTimeout(resolve, delay * 1000));
-            await requestJson(url, { method: 'PUT', body: form });
-        }
-        session.nextChunk = index + 1;
-    }
-    progress(99);
-    await requestJson(url, { method: 'PATCH', body: { id: session.id } });
+    return Object.values(error.fields).flat()[0] ?? error.message;
 }
 
 export function UploadBox({
@@ -201,6 +87,8 @@ export function UploadBox({
     const visibilityId = useId();
     const input = useRef<HTMLInputElement>(null);
     const queue = useRef(Promise.resolve());
+    const mounted = useRef(false);
+    const running = useRef<{ id: number; controller: AbortController }>(null);
     const nextId = useRef(0);
     const batch = useRef({ ids: new Set<number>(), selection: new Map<string, number>(), uploaded: false });
     const dragDepth = useRef(0);
@@ -233,25 +121,43 @@ export function UploadBox({
 
             setStatus({ status: 'queued' });
             queue.current = queue.current.then(async () => {
-                setStatus({ status: 'uploading', progress: requestUrl ? 0 : undefined });
+                const controller = new AbortController();
+                const { signal } = controller;
                 try {
-                    const file = await uploadFile(upload, guest, requestUrl, (progress) =>
-                        setStatus({ status: 'uploading', progress }),
-                    );
+                    if (!mounted.current) return;
+                    running.current = { id: upload.id, controller };
+                    let progress = requestUrl ? 0 : undefined;
+                    setStatus({ status: 'uploading', progress });
+                    const file = await uploadFile(upload, {
+                        guest,
+                        requestUrl,
+                        signal,
+                        onProgress: (value) => {
+                            progress = value;
+                            if (!signal.aborted) setStatus({ status: 'uploading', progress });
+                        },
+                        onWaiting: (seconds) => {
+                            if (!signal.aborted)
+                                setStatus({ status: seconds === null ? 'uploading' : 'waiting', progress });
+                        },
+                    });
+                    signal.throwIfAborted();
                     if (thumbnailsEnabled && file?.preview_kind === 'video') {
                         await saveVideoThumbnail(file, upload.source);
                     }
+                    signal.throwIfAborted();
                     setStatus({ status: 'complete', file });
                     active.uploaded = true;
                     onUploaded?.();
                 } catch (error) {
-                    const message =
-                        error instanceof ApiError
-                            ? (Object.values(error.fields).flat()[0] ?? error.message)
-                            : 'Upload failed. Check your connection and try again.';
+                    if (!mounted.current) return;
+                    if (signal.aborted) {
+                        setStatus({ status: 'paused' });
+                        return;
+                    }
                     setStatus({
                         status: 'failed',
-                        message,
+                        message: uploadErrorMessage(error),
                         retryable:
                             error instanceof ApiError &&
                             (error.fields.folder_id || (requestUrl && [403, 404, 410].includes(error.status)))
@@ -259,13 +165,16 @@ export function UploadBox({
                                 : undefined,
                     });
                 } finally {
+                    running.current = null;
                     active.ids.delete(upload.id);
                     if (active.ids.size === 0) {
                         const uploaded = active.uploaded;
                         if (!keepSelection) active.selection.clear();
                         active.uploaded = false;
-                        onWorkingChange?.(false);
-                        if (uploaded) onFinished?.();
+                        if (mounted.current) {
+                            onWorkingChange?.(false);
+                            if (uploaded) onFinished?.();
+                        }
                     }
                 }
             });
@@ -309,6 +218,14 @@ export function UploadBox({
         },
         [acceptingFiles, folderId, isPublic, maxFileBytes, remainingBytes, requestUrl, run],
     );
+
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+            running.current?.controller.abort();
+        };
+    }, []);
 
     useEffect(() => {
         if (!droppedFiles || lastDrop.current === droppedFiles) return;
@@ -503,27 +420,43 @@ export function UploadBox({
                                     {upload.state.status === 'queued' && `${formatBytes(upload.source.size)} · Queued`}
                                     {upload.state.status === 'uploading' &&
                                         (upload.state.progress === 99 ? 'Saving file' : 'Uploading')}
+                                    {upload.state.status === 'waiting' && 'Waiting for the upload rate limit'}
+                                    {upload.state.status === 'paused' && 'Upload paused'}
                                     {upload.state.status === 'failed' && (
                                         <span className="text-destructive">{upload.state.message}</span>
                                     )}
                                 </div>
-                                {upload.state.status === 'uploading' && upload.state.progress !== undefined && (
-                                    <Progress
-                                        className="mt-1"
-                                        value={upload.state.progress}
-                                        aria-label={`Upload progress for ${upload.source.name}`}
-                                    />
-                                )}
+                                {(upload.state.status === 'uploading' || upload.state.status === 'waiting') &&
+                                    upload.state.progress !== undefined && (
+                                        <Progress
+                                            className="mt-1"
+                                            value={upload.state.progress}
+                                            aria-label={`Upload progress for ${upload.source.name}`}
+                                        />
+                                    )}
                             </div>
                             {upload.state.status === 'uploading' && upload.state.progress === undefined && (
                                 <Spinner aria-hidden="true" />
                             )}
-                            {upload.state.status === 'failed' &&
-                                acceptingFiles &&
-                                upload.state.retryable !== false &&
-                                upload.source.size <= maxFileBytes && (
+                            {upload.state.status === 'waiting' && (
+                                <Button
+                                    size="sm"
+                                    variant="outline"
+                                    type="button"
+                                    onClick={() => {
+                                        if (running.current?.id === upload.id) running.current.controller.abort();
+                                    }}
+                                >
+                                    Pause
+                                </Button>
+                            )}
+                            {acceptingFiles &&
+                                upload.source.size <= maxFileBytes &&
+                                (upload.state.status === 'paused' ||
+                                    (upload.state.status === 'failed' && upload.state.retryable !== false)) && (
                                     <Button size="sm" variant="outline" type="button" onClick={() => run(upload)}>
-                                        <RotateCcw data-icon="inline-start" /> Retry
+                                        <RotateCcw data-icon="inline-start" />{' '}
+                                        {upload.state.status === 'paused' ? 'Resume' : 'Retry'}
                                     </Button>
                                 )}
                             {!requestUrl &&

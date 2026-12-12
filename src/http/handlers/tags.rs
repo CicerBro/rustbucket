@@ -7,6 +7,12 @@ use laravel::validation::invalid;
 
 use crate::models::{Tag, User};
 
+#[laravel::query]
+pub struct TagFilters {
+    #[validate(max_length(255))]
+    q: Option<String>,
+}
+
 #[laravel::input(fills = Tag)]
 #[validate(authenticated)]
 pub struct TagName {
@@ -14,15 +20,17 @@ pub struct TagName {
     pub name: String,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Paginator<Tag>>> {
-    let tags = Tag::query()
-        .filter(Tag::user_id.eq(user.id))
-        .order_by(Tag::name)
-        .order_by(Tag::id)
-        .paginate(50)
-        .await?;
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<TagFilters>,
+) -> laravel::Result<Json<Paginator<Tag>>> {
+    let mut query = Tag::query().filter(Tag::user_id.eq(user.id));
+    if let Some(name) = filters.q {
+        query = query.filter(Tag::name.contains(name));
+    }
+    let tags = query.order_by(Tag::name).order_by(Tag::id).paginate(50).await?;
 
-    Ok(Json(tags))
+    Ok(Json(tags.with_query_string()))
 }
 
 pub async fn store(

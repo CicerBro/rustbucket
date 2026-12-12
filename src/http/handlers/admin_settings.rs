@@ -1,7 +1,6 @@
 use std::io::Cursor;
 
 use image::{ImageFormat, ImageReader, Limits};
-use laravel::config::filesystems::DiskConfig;
 use laravel::http::{NoContent, UploadedFile};
 use laravel::inertia::{self, Page, props};
 use laravel::model::update;
@@ -34,18 +33,12 @@ pub struct NewBrandImage {
 pub async fn show() -> laravel::Result<Page> {
     let config = laravel::config();
     let vault = config.section::<Vault>();
-    let storage_driver = match config.filesystems.disks.get("vault") {
-        Some(DiskConfig::Local(_)) => "local",
-        Some(DiskConfig::S3(_)) => "s3",
-        Some(DiskConfig::LaravelCloud(_)) => "laravel_cloud",
-        Some(DiskConfig::ReadThrough(_)) => "read_through",
-        None => "unconfigured",
-    };
+    let storage_driver = crate::config::filesystems::vault_driver();
 
     Ok(inertia::render(
         "Admin/Settings",
         props! {
-            settings => InstanceSettings::load().await?,
+            settings => InstanceSettings::for_page().await?,
             max_file_bytes => vault.max_file_bytes,
             storage_driver => storage_driver,
             database_driver => config.database.default.as_str(),

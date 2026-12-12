@@ -8,8 +8,6 @@ pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, request: &Request) -> laravel::Result<Props> {
-        let settings = InstanceSettings::load().await?;
-        let registration_open = settings.registration_available().await?;
         let user: Option<User> = request.user().await?;
         let user = user.map(|user| {
             json!({
@@ -22,14 +20,17 @@ impl inertia::Middleware for HandleInertiaRequests {
 
         Ok(props! {
             auth => json!({ "user": user }),
-            name => settings.display_name,
-            brand => json!({
-                "logo_url": settings.logo_url,
-                "favicon_url": settings.favicon_url,
+            name => inertia::lazy(async || -> laravel::Result<_> { Ok(InstanceSettings::for_page().await?.display_name) }),
+            brand => inertia::lazy(async || -> laravel::Result<_> {
+                let settings = InstanceSettings::for_page().await?;
+                Ok(json!({
+                    "logo_url": settings.logo_url,
+                    "favicon_url": settings.favicon_url,
+                }))
             }),
-            registration_open,
-            guest_uploads_enabled => settings.guest_uploads_enabled,
-            thumbnails_enabled => settings.thumbnails_enabled,
+            registration_open => inertia::lazy(InstanceSettings::registration_available),
+            guest_uploads_enabled => inertia::lazy(async || -> laravel::Result<_> { Ok(InstanceSettings::for_page().await?.guest_uploads_enabled) }),
+            thumbnails_enabled => inertia::lazy(async || -> laravel::Result<_> { Ok(InstanceSettings::for_page().await?.thumbnails_enabled) }),
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
     }

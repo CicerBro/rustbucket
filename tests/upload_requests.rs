@@ -372,6 +372,145 @@ async fn a_guest_can_start_a_file_of_tens_of_gibibytes(app: Application) -> lara
 }
 
 #[laravel::test(app = signed_links_app)]
+async fn signed_and_owner_uploads_keep_their_final_quota_through_completion_and_approval(
+    app: Application,
+) -> laravel::Result<()> {
+    let _vault = storage::fake("vault")?;
+    let _staging = storage::fake("staging")?;
+    let mut owner = User::factory().create().await?;
+    update!(owner { quota_bytes: 10 }).await?;
+    let url = create_link(&app, &owner, json!({})).await;
+    let first = start_owner_upload(&app, &owner, 3).await;
+    let second = start_owner_upload(&app, &owner, 2).await;
+    let signed = start(&app, &url, 5).await;
+
+    app.post(&url)
+        .json(json!({ "name": "extra.bin", "size": 1 }))
+        .await
+        .assert_invalid(&["file"]);
+    app.post("/api/uploads")
+        .acting_as(&owner)
+        .json(json!({ "name": "extra.bin", "size": 1 }))
+        .await
+        .assert_invalid(&["file"]);
+
+    app.put(&url)
+        .form([("id", signed.as_str()), ("index", "0")])
+        .attach("file", Attachment::from_data("guest", "part"))
+        .await
+        .assert_no_content();
+    app.put(format!("/api/uploads/{first}/chunks/0"))
+        .acting_as(&owner)
+        .attach("file", Attachment::from_data("one", "part"))
+        .await
+        .assert_no_content();
+
+    let completion = format!("/api/uploads/{first}/completion");
+    update!(owner { quota_bytes: 9 }).await?;
+    app.patch(&url)
+        .json(json!({ "id": signed }))
+        .await
+        .assert_invalid(&["file"]);
+    app.post(&completion)
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_invalid(&["file"]);
+    app.assert_database_count("stored_files", 0).await;
+    app.assert_database_count("quarantined_uploads", 0).await;
+
+    update!(owner { quota_bytes: 10 }).await?;
+    app.patch(&url).json(json!({ "id": signed })).await.assert_no_content();
+    let pending = QuarantinedUpload::query().first_or_fail().await?;
+    let approval = format!("{QUARANTINE}/{}/approval", pending.id);
+    app.post(&completion).acting_as(&owner).await.assert_ok();
+    app.post("/api/uploads")
+        .acting_as(&owner)
+        .json(json!({ "name": "extra.bin", "size": 1 }))
+        .await
+        .assert_invalid(&["file"]);
+
+    update!(owner { quota_bytes: 9 }).await?;
+    app.post(&approval)
+        .acting_as(&owner)
+        .header("accept", "application/json")
+        .await
+        .assert_invalid(&["file"]);
+    update!(owner { quota_bytes: 10 }).await?;
+    app.post(&approval).acting_as(&owner).await.assert_created();
+    app.assert_database_count("stored_files", 2).await;
+    app.assert_database_count("quarantined_uploads", 0).await;
+
+    app.delete(format!("/api/uploads/{second}"))
+        .acting_as(&owner)
+        .await
+        .assert_no_content();
+    start_owner_upload(&app, &owner, 2).await;
+    Ok(())
+}
+
+#[laravel::test(app = limited_staging_app)]
+async fn owners_with_unlimited_final_quota_share_staging_capacity_with_their_signed_links(
+    app: Application,
+) -> laravel::Result<()> {
+    let _vault = storage::fake("vault")?;
+    let _staging = storage::fake("staging")?;
+    let owner = User::factory().create().await?;
+    let another_owner = User::factory().create().await?;
+    let url = create_link(&app, &owner, json!({})).await;
+    let owned = start_owner_upload(&app, &owner, 4).await;
+    start(&app, &url, 5).await;
+
+    app.post(&url)
+        .json(json!({ "name": "extra.bin", "size": 1 }))
+        .await
+        .assert_invalid(&["file"]);
+    app.post("/api/uploads")
+        .acting_as(&owner)
+        .json(json!({ "name": "extra.bin", "size": 1 }))
+        .await
+        .assert_invalid(&["file"]);
+    start_owner_upload(&app, &another_owner, 9).await;
+
+    app.put(format!("/api/uploads/{owned}/chunks/0"))
+        .acting_as(&owner)
+        .attach("file", Attachment::from_data("data", "part"))
+        .await
+        .assert_no_content();
+    app.post(format!("/api/uploads/{owned}/completion"))
+        .acting_as(&owner)
+        .await
+        .assert_ok();
+    start_owner_upload(&app, &owner, 4).await;
+
+    app.travel(25.hours());
+    app.post(&url)
+        .json(json!({ "name": "extra.bin", "size": 1 }))
+        .await
+        .assert_invalid(&["file"]);
+    chunk_uploads::prune().await?;
+    start(&app, &url, 9).await;
+    Ok(())
+}
+
+#[laravel::test(app = signed_links_app)]
+async fn signed_links_are_unavailable_while_the_owner_is_being_deleted(app: Application) -> laravel::Result<()> {
+    let mut owner = User::factory().create().await?;
+    let url = create_link(&app, &owner, json!({})).await;
+    let id = start(&app, &url, 4).await;
+    update!(owner { is_deleting: true }).await?;
+
+    app.get(&url).await.assert_not_found();
+    app.post(&url)
+        .json(json!({ "name": "extra.bin", "size": 1 }))
+        .await
+        .assert_not_found();
+    app.patch(&url).json(json!({ "id": id })).await.assert_not_found();
+    app.assert_database_count("upload_sessions", 1).await;
+    Ok(())
+}
+
+#[laravel::test(app = signed_links_app)]
 async fn deleting_the_link_owner_removes_received_files_and_staged_chunks(app: Application) -> laravel::Result<()> {
     let vault = storage::fake("vault")?;
     let staging = storage::fake("staging")?;
@@ -432,9 +571,26 @@ async fn start(app: &Application, url: &str, size: u64) -> String {
     response.json()["id"].as_str().unwrap().to_owned()
 }
 
+async fn start_owner_upload(app: &Application, owner: &User, size: u64) -> String {
+    let response = app
+        .post("/api/uploads")
+        .acting_as(owner)
+        .json(json!({ "name": "owner.bin", "size": size }))
+        .await;
+    response.assert_created().json()["id"].as_str().unwrap().to_owned()
+}
+
 fn signed_links_app() -> Application {
     app::testing::configure()
         .with_env("APP_KEY", "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
         .with_env("VAULT_UPLOAD_REQUEST_MAX_FILE_BYTES", "68719476736")
+        .create()
+}
+
+fn limited_staging_app() -> Application {
+    app::testing::configure()
+        .with_env("APP_KEY", "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+        .with_env("VAULT_DEFAULT_QUOTA_BYTES", "")
+        .with_env("VAULT_MAX_STAGING_BYTES_PER_OWNER", "9")
         .create()
 }

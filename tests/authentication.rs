@@ -1,4 +1,9 @@
+#[path = "authentication/credential_lists.rs"]
+mod credential_lists;
+mod support;
+
 use app::models::{ApiKey, Passkey as StoredPasskey, PasskeyChallenge, User};
+use laravel::model::update;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
 use passkey::authenticator::{Authenticator, UiHint, UserCheck, UserValidationMethod};
@@ -92,6 +97,38 @@ async fn password_login_regenerates_the_session_and_logout_ends_it(app: Applicat
         .await
         .assert_unauthorized();
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn deleting_accounts_cannot_sign_in_or_reuse_existing_sessions_and_api_keys(
+    app: Application,
+) -> laravel::Result<()> {
+    let mut user = User::factory().create().await?;
+    let session = login(&app, &user).await;
+    let key = app
+        .post("/user/api-keys")
+        .with_cookies_from(&session)
+        .json(json!({"name":"desktop"}))
+        .await
+        .assert_created()
+        .json();
+    let token = key["token"].as_str().unwrap();
+    app.get("/api/files").token(token).await.assert_ok();
+
+    update!(user { is_deleting: true }).await?;
+    app.get("/user")
+        .with_cookies_from(&session)
+        .header("Accept", "application/json")
+        .await
+        .assert_unauthorized();
+    app.get("/api/files").token(token).await.assert_unauthorized();
+    app.post("/login")
+        .json(json!({"email":user.email,"password":"password"}))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["email"])
+        .assert_guest();
     Ok(())
 }
 
@@ -296,6 +333,22 @@ async fn account_can_register_a_passkey_and_sign_in_without_a_password(app: Appl
         .await?
         .expect("passkey must still exist");
     assert!(used.last_used_at.is_some());
+
+    let challenge = app.post("/login/passkey/options").json(json!({})).await;
+    let assertion = device
+        .authenticate(&origin, serde_json::from_value(challenge.json())?, DefaultClientData)
+        .await
+        .expect("virtual authenticator must sign the challenge");
+    let mut user = user;
+    update!(user { is_deleting: true }).await?;
+    app.post("/login/passkey")
+        .with_cookies_from(&challenge)
+        .json(json!({"credential":assertion}))
+        .await
+        .assert_unprocessable()
+        .assert_guest();
+    assert_eq!(StoredPasskey::find_or_fail(id).await?.revision, used.revision);
+    update!(user { is_deleting: false }).await?;
 
     app.delete(format!("/user/passkeys/{id}"))
         .with_cookies_from(&signed_in)

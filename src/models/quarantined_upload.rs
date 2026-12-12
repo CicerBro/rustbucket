@@ -13,6 +13,13 @@ pub struct QuarantinedUpload {
     pub size: u64,
     #[default]
     pub is_rejecting: bool,
+    #[serde(skip)]
+    pub deletion_started_at: Option<Timestamp>,
+    #[serde(skip)]
+    pub deletion_retry_at: Option<Timestamp>,
+    #[default]
+    #[serde(skip)]
+    pub deletion_attempts: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 }

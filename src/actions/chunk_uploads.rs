@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use laravel::cache::{self, Lock};
 use laravel::db;
@@ -14,11 +14,16 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::files::{self, NewStoredFile};
+use crate::config::vault::Vault;
 use crate::models::{StoredFile, UploadChunk, UploadSession, User};
 
 pub(super) const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 const MAX_ACTIVE_UPLOADS: u64 = 8;
 const STAGING_DISK: &str = "staging";
+const PRUNE_BATCH_SIZE: u64 = 100;
+const PRUNE_TIME_LIMIT: Duration = Duration::from_secs(45);
+const PRUNE_ITEM_TIMEOUT: Duration = Duration::from_secs(5);
+const PRUNE_CURSOR: &str = "rustbucket:upload:prune-cursor";
 
 #[derive(Serialize)]
 pub struct UploadStatus {
@@ -55,12 +60,12 @@ pub async fn start(
                     .first_or_fail()
                     .await?;
                 files::check_quota(&owner, size).await?;
+                check_staging_budget(owner.id, size).await?;
                 files::upload_folder(&owner, folder_id).await?;
                 let active = UploadSession::query()
                     .filter(UploadSession::user_id.eq(user.id))
                     .filter(UploadSession::upload_request_id.is_null())
-                    .filter(UploadSession::expires_at.gt(Timestamp::from(laravel::now())))
-                    .filter(UploadSession::completed_at.is_null())
+                    .filter(files::active_reservations())
                     .count()
                     .await?;
 
@@ -87,6 +92,25 @@ pub async fn start(
         .await?;
 
     Ok(upload_status(session, Vec::new()))
+}
+
+pub(super) async fn check_staging_budget(owner_id: u64, size: u64) -> laravel::Result<()> {
+    let budget = laravel::config().section::<Vault>().max_staging_bytes_per_owner;
+    if size > budget {
+        invalid!(file => "The upload would exceed the temporary storage budget.");
+    }
+
+    let mut remaining = budget - size;
+    let mut staged = UploadSession::query()
+        .filter(UploadSession::user_id.eq(owner_id) & UploadSession::staging_released.eq(false))
+        .cursor();
+    while let Some(session) = staged.try_next().await? {
+        if session.size > remaining {
+            invalid!(file => "The upload would exceed the temporary storage budget.");
+        }
+        remaining -= session.size;
+    }
+    Ok(())
 }
 
 pub async fn status(user: &User, identifier: &str) -> laravel::Result<UploadStatus> {
@@ -173,21 +197,22 @@ pub async fn complete(user: &User, identifier: &str) -> laravel::Result<StoredFi
             .first()
             .await?
         {
-            Some(file) => file,
+            Some(file) => {
+                if session.completed_at.is_none() {
+                    let now = laravel::now();
+                    update!(session {
+                        completed_at: now.timestamp(),
+                        expires_at: now.plus(24.hours()),
+                    })
+                    .await?;
+                }
+                file
+            }
             None if session.completed_at.is_some() => return Err(laravel::abort(404)),
             None => tokio::time::timeout(Duration::from_secs(8 * 60), assemble(user, &session))
                 .await
                 .map_err(|_| laravel::abort_with(503, "Upload completion timed out. Retry this request."))??,
         };
-
-        if session.completed_at.is_none() {
-            let now = laravel::now();
-            update!(session {
-                completed_at: now.timestamp(),
-                expires_at: now.plus(24.hours()),
-            })
-            .await?;
-        }
 
         clear_staging(&session).await?;
 
@@ -212,64 +237,134 @@ pub async fn cancel(user: &User, identifier: &str) -> laravel::Result<()> {
 }
 
 pub async fn prune() -> laravel::Result<()> {
-    let expired = UploadSession::query()
-        .filter(UploadSession::expires_at.le(Timestamp::from(laravel::now())))
-        .order_by(UploadSession::expires_at.asc())
-        .order_by(UploadSession::id.asc())
-        .limit(100)
-        .get()
-        .await?;
+    let cutoff = laravel::now().timestamp();
+    let cache = cache::store("database")?;
+    let mut cursor: Option<(Timestamp, u64)> = cache.get(PRUNE_CURSOR).await?;
+    let deadline = Instant::now() + PRUNE_TIME_LIMIT;
 
-    for session in expired {
-        let result = upload_lock(&session.identifier)?
-            .get(async || {
-                if let Some(current) = UploadSession::find(session.id).await?
-                    && current.expires_at <= laravel::now().timestamp()
-                {
-                    discard(current).await?;
-                }
-
-                Ok(())
-            })
-            .await;
-
-        if let Err(error) = result {
-            laravel::report(error);
+    'scan: while Instant::now() < deadline {
+        let mut query = UploadSession::query()
+            .filter(UploadSession::expires_at.le(cutoff))
+            .filter(UploadSession::prune_after.is_null() | UploadSession::prune_after.le(cutoff));
+        if let Some((expires_at, id)) = cursor {
+            query = query.filter(
+                UploadSession::expires_at.gt(expires_at)
+                    | (UploadSession::expires_at.eq(expires_at) & UploadSession::id.gt(id)),
+            );
+        }
+        let batch = query
+            .order_by(UploadSession::expires_at.asc())
+            .order_by(UploadSession::id.asc())
+            .limit(PRUNE_BATCH_SIZE)
+            .get();
+        let Ok(batch) = tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), batch).await else {
+            break;
+        };
+        let batch = batch?;
+        if batch.is_empty() {
+            cursor = None;
+            break;
+        }
+        for session in batch {
+            if Instant::now() >= deadline {
+                break 'scan;
+            }
+            if let Err(error) = prune_session(&session).await {
+                laravel::report(error);
+            }
+            cursor = Some((session.expires_at, session.id));
         }
     }
 
+    if let Some(cursor) = cursor {
+        cache.put(PRUNE_CURSOR, cursor, 24.hours()).await?;
+    } else {
+        cache.forget(PRUNE_CURSOR).await?;
+    }
+    if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(3), report_prune_backlog()).await {
+        laravel::report(error);
+    }
     Ok(())
 }
 
-pub(crate) async fn discard_for_user(id: u64) -> laravel::Result<()> {
-    loop {
-        let batch = UploadSession::query()
-            .filter(UploadSession::user_id.eq(id))
-            .order_by(UploadSession::id.asc())
-            .limit(100)
-            .get()
-            .await?;
-        if batch.is_empty() {
-            return Ok(());
+async fn prune_session(session: &UploadSession) -> laravel::Result<()> {
+    let lock = upload_lock(&session.identifier)?;
+    let cleanup = lock.get(async || {
+        if let Some(current) = UploadSession::find(session.id).await?
+            && current.expires_at <= laravel::now().timestamp()
+        {
+            discard(current).await?;
         }
+        Ok(())
+    });
+    let delay = match tokio::time::timeout(PRUNE_ITEM_TIMEOUT, cleanup).await {
+        Ok(Ok(Some(()))) => return Ok(()),
+        Ok(Ok(None)) => 5.minutes(),
+        Ok(Err(error)) => {
+            laravel::report(error);
+            15.minutes()
+        }
+        Err(_) => {
+            tracing::warn!(id = session.id, "Expired upload cleanup timed out");
+            15.minutes()
+        }
+    };
 
-        for session in batch {
-            upload_lock(&session.identifier)?
-                .block(2.seconds())
-                .get(async || {
-                    if let Some(session) = UploadSession::find(session.id).await? {
-                        discard(session).await?;
-                    }
-                    Ok(())
-                })
-                .await?;
-        }
-    }
+    update!(UploadSession::query().filter(
+        UploadSession::id.eq(session.id) & UploadSession::expires_at.eq(session.expires_at),
+    ) {
+        prune_after: laravel::now().plus(delay),
+    })
+    .await?;
+    Ok(())
+}
+
+async fn report_prune_backlog() -> laravel::Result<()> {
+    let now = laravel::now().timestamp();
+    let chunk_size = CHUNK_SIZE;
+    let Some(stats) = db::query!(
+        "WITH expired AS (
+            SELECT id, size, expires_at, staging_released FROM upload_sessions WHERE expires_at <= {now}
+        )
+        SELECT COUNT(*) AS expired_sessions, MIN(expires_at) AS oldest_expiry,
+            (SELECT COALESCE(SUM(MIN(expired.size - upload_chunks.chunk_index * {chunk_size}, {chunk_size})), 0)
+             FROM expired JOIN upload_chunks ON upload_chunks.upload_session_id = expired.id
+             WHERE expired.staging_released = FALSE) AS recorded_staging_bytes
+        FROM expired"
+    )
+    .select_one()
+    .await?
+    else {
+        return Ok(());
+    };
+    let expired_sessions: i64 = stats.try_get("expired_sessions")?;
+    let oldest_expiry: Option<Timestamp> = stats.try_get("oldest_expiry")?;
+    let recorded_staging_bytes: i64 = stats.try_get("recorded_staging_bytes")?;
+    let oldest_age_seconds = oldest_expiry.map(|expiry| now.as_second() - expiry.as_second());
+    tracing::info!(
+        expired_sessions,
+        ?oldest_age_seconds,
+        recorded_staging_bytes,
+        "Expired upload backlog"
+    );
+    Ok(())
+}
+
+pub(super) async fn discard_session(session: UploadSession) -> laravel::Result<()> {
+    upload_lock(&session.identifier)?
+        .block(2.seconds())
+        .get(async || {
+            if let Some(session) = UploadSession::find(session.id).await? {
+                discard(session).await?;
+            }
+            Ok(())
+        })
+        .await
 }
 
 async fn assemble(user: &User, session: &UploadSession) -> laravel::Result<StoredFile> {
     let source = staged_stream(session).await?;
-    files::store(
+    files::store_upload_session(
         user,
         NewStoredFile {
             name: &session.name,
@@ -280,6 +375,7 @@ async fn assemble(user: &User, session: &UploadSession) -> laravel::Result<Store
             identifier: session.identifier.clone(),
         },
         source,
+        session.id,
     )
     .await
 }
@@ -329,7 +425,14 @@ pub(super) async fn discard(session: UploadSession) -> laravel::Result<()> {
 pub(super) async fn clear_staging(session: &UploadSession) -> laravel::Result<()> {
     storage::disk(STAGING_DISK)?
         .delete_directory(&staging_path(&session.identifier))
-        .await
+        .await?;
+    if !session.staging_released {
+        update!(UploadSession::query().filter(UploadSession::id.eq(session.id)) {
+            staging_released: true,
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 async fn mutate_upload<T, Operation, Pending>(user: &User, identifier: &str, operation: Operation) -> laravel::Result<T>

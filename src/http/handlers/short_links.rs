@@ -111,6 +111,7 @@ pub async fn redirect(Params(identifier): Params<String>) -> laravel::Result<Red
     let now = laravel::now().timestamp();
     let link = ShortLink::query()
         .filter(ShortLink::identifier.eq(identifier))
+        .filter(User::active_owner(ShortLink::user_id))
         .first()
         .await?
         .filter(|link| link.expires_at.is_none_or(|expires_at| expires_at > now))

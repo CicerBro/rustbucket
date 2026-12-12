@@ -1,6 +1,7 @@
 mod syntax;
 
 use laravel::auth::Auth;
+use laravel::db;
 use laravel::http::{Created, IntoResponse, NoContent};
 use laravel::model::{create, update};
 use laravel::pagination::Paginator;
@@ -42,27 +43,42 @@ pub struct UpdateSnippet {
 
 #[derive(Serialize)]
 pub struct SnippetResource {
+    #[serde(flatten)]
+    metadata: SnippetMetadata,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
+    preview_url: String,
+    url: Option<String>,
+    raw_url: Option<String>,
+}
+
+#[derive(db::FromRow, Serialize)]
+struct SnippetMetadata {
     id: u64,
     identifier: String,
     title: String,
     language: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    content: Option<String>,
     is_public: bool,
-    preview_url: String,
-    url: Option<String>,
-    raw_url: Option<String>,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
 
 pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Paginator<SnippetResource>>> {
-    let snippets = Snippet::query()
+    let snippets = db::table("snippets")
+        .select((
+            Snippet::id,
+            Snippet::identifier,
+            Snippet::title,
+            Snippet::language,
+            Snippet::is_public,
+            Snippet::created_at,
+            Snippet::updated_at,
+        ))
         .filter(Snippet::user_id.eq(user.id))
         .order_by(Snippet::id.desc())
-        .paginate(25)
+        .paginate::<SnippetMetadata>(25)
         .await?
-        .map(|snippet| resource(snippet, false));
+        .map(|metadata| SnippetResource::new(metadata, None));
 
     Ok(Json(snippets))
 }
@@ -79,7 +95,7 @@ pub async fn store(
     })
     .await?;
 
-    Ok(Created(resource(snippet, true)))
+    Ok(Created(snippet.into()))
 }
 
 pub async fn show(
@@ -88,7 +104,7 @@ pub async fn show(
 ) -> laravel::Result<Json<SnippetResource>> {
     let snippet = owned_snippet(id, user.id).await?;
 
-    Ok(Json(resource(snippet, true)))
+    Ok(Json(snippet.into()))
 }
 
 pub async fn update(
@@ -100,7 +116,7 @@ pub async fn update(
     normalize_language(&mut input.language);
     update!(snippet { ..input }).await?;
 
-    Ok(Json(resource(snippet, true)))
+    Ok(Json(snippet.into()))
 }
 
 pub async fn destroy(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<NoContent> {
@@ -127,6 +143,7 @@ pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> lar
         ..
     } = Snippet::query()
         .filter(Snippet::identifier.eq(&identifier) & visibility)
+        .filter(User::active_owner(Snippet::user_id))
         .first_or_fail()
         .await?;
 
@@ -193,6 +210,7 @@ pub async fn copy_script() -> Response {
 pub async fn raw(Params(identifier): Params<String>) -> laravel::Result<Response> {
     let snippet = Snippet::query()
         .filter(Snippet::identifier.eq(&identifier) & Snippet::is_public.eq(true))
+        .filter(User::active_owner(Snippet::user_id))
         .first_or_fail()
         .await?;
 
@@ -219,23 +237,36 @@ async fn owned_snippet(id: u64, user_id: u64) -> laravel::Result<Snippet> {
         .await
 }
 
-fn resource(snippet: Snippet, include_content: bool) -> SnippetResource {
-    let preview_url = public_url::to(&format!("/s/{}", snippet.identifier));
-    let url = snippet.is_public.then(|| preview_url.clone());
-    let raw_url = snippet.is_public.then(|| format!("{preview_url}/raw"));
+impl SnippetResource {
+    fn new(metadata: SnippetMetadata, content: Option<String>) -> Self {
+        let preview_url = public_url::to(&format!("/s/{}", metadata.identifier));
+        let url = metadata.is_public.then(|| preview_url.clone());
+        let raw_url = metadata.is_public.then(|| format!("{preview_url}/raw"));
 
-    SnippetResource {
-        id: snippet.id,
-        identifier: snippet.identifier,
-        title: snippet.title,
-        language: snippet.language,
-        content: include_content.then_some(snippet.content),
-        is_public: snippet.is_public,
-        preview_url,
-        url,
-        raw_url,
-        created_at: snippet.created_at,
-        updated_at: snippet.updated_at,
+        Self {
+            metadata,
+            content,
+            preview_url,
+            url,
+            raw_url,
+        }
+    }
+}
+
+impl From<Snippet> for SnippetResource {
+    fn from(snippet: Snippet) -> Self {
+        Self::new(
+            SnippetMetadata {
+                id: snippet.id,
+                identifier: snippet.identifier,
+                title: snippet.title,
+                language: snippet.language,
+                is_public: snippet.is_public,
+                created_at: snippet.created_at,
+                updated_at: snippet.updated_at,
+            },
+            Some(snippet.content),
+        )
     }
 }
 

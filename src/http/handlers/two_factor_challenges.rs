@@ -6,7 +6,8 @@ use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
 use serde::{Deserialize, Serialize};
 
-use super::{sessions, two_factor_authentication};
+use super::sessions;
+use crate::actions::two_factor;
 use crate::models::User;
 
 pub(super) const PATH: &str = "/two-factor-challenge";
@@ -58,15 +59,15 @@ pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Code>
     let Some(challenge) = pending(&session) else {
         return expired(inertia);
     };
-    let Some(user) = User::find(challenge.user_id).await?.filter(|user| !user.is_deleting) else {
+    let Some(user) = User::find_active(challenge.user_id).await? else {
         clear(&session);
         return expired(inertia);
     };
-    if two_factor_authentication::active_id(user.id).await? != Some(challenge.credential_id) {
+    if two_factor::active_id(user.id).await? != Some(challenge.credential_id) {
         clear(&session);
         return expired(inertia);
     }
-    if !two_factor_authentication::verify(user.id, challenge.credential_id, &input.code).await? {
+    if !two_factor::verify(user.id, challenge.credential_id, &input.code).await? {
         invalid!(code => "This code is invalid or has already been used.");
     }
 

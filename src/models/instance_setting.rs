@@ -97,7 +97,7 @@ impl BrandImage {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct InstanceSettings {
     pub display_name: String,
     pub registration_open: bool,
@@ -110,12 +110,19 @@ pub struct InstanceSettings {
 }
 
 impl InstanceSettings {
-    pub(crate) async fn registration_available(&self) -> laravel::Result<bool> {
-        Ok(self.registration_open
-            && super::User::query()
-                .filter(super::User::is_admin.eq(true))
-                .exists()
-                .await?)
+    pub(crate) async fn for_page() -> laravel::Result<Self> {
+        laravel::once(async || Self::load().await).await
+    }
+
+    pub(crate) async fn registration_available() -> laravel::Result<bool> {
+        laravel::once(async || {
+            Ok(Self::for_page().await?.registration_open
+                && super::User::query()
+                    .filter(super::User::is_admin.eq(true))
+                    .exists()
+                    .await?)
+        })
+        .await
     }
 
     pub async fn default_quota_bytes() -> laravel::Result<Option<i64>> {

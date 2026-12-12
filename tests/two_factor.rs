@@ -391,3 +391,45 @@ async fn status(app: &Application, session: &TestResponse, enabled: bool, remain
         .assert_json_missing_path("provisioning_url")
         .assert_json_missing_path("recovery_codes");
 }
+
+#[laravel::test]
+async fn a_pending_password_challenge_is_cancelled_when_account_deletion_begins(
+    app: Application,
+) -> laravel::Result<()> {
+    at(&app, START);
+    let mut user = User::factory().create().await?;
+    let (_, codes) = enroll(&app, &user).await;
+    let pending = password_step(&app, &user).await;
+    laravel::model::update!(user { is_deleting: true }).await?;
+    app.post(CHALLENGE)
+        .with_cookies_from(&pending)
+        .json(json!({ "code": codes[0] }))
+        .await
+        .assert_unprocessable()
+        .assert_guest();
+    app.get(CHALLENGE)
+        .with_cookies_from(&pending)
+        .await
+        .assert_redirect_to(laravel::url::to("/login"));
+    Ok(())
+}
+
+#[laravel::test]
+async fn expired_enrollment_requires_a_new_secret_even_with_a_current_code(app: Application) -> laravel::Result<()> {
+    at(&app, START);
+    let user = User::factory().create().await?;
+    let session = login(&app, &user).await;
+    let (secret, totp) = setup(&app, &session).await;
+    let expired = START + 11 * 60;
+    at(&app, expired);
+    app.post(CONFIRM)
+        .with_cookies_from(&session)
+        .json(json!({ "code": generate(&totp, expired) }))
+        .await
+        .assert_unprocessable()
+        .assert_invalid(&["code"]);
+    status(&app, &session, false, 0).await;
+    let (replacement, _) = setup(&app, &session).await;
+    assert_ne!(replacement, secret);
+    Ok(())
+}

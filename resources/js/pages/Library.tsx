@@ -9,21 +9,18 @@ import {
     PlusIcon,
     Trash2Icon,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { DeleteItem } from '@/components/library/delete-item';
 import { ItemEditor } from '@/components/library/item-editor';
 import {
     collections,
-    errorMessage,
-    fetchItemPage,
     itemName,
     type Collection,
-    type ItemPage,
     type ShortLinkItem,
     type SnippetItem,
 } from '@/components/library/items';
 import { ManagerBrowser } from '@/components/library/manager-browser';
-import { ManagerPagination } from '@/components/library/manager-list';
+import { ManagerPagination, useManagerPage } from '@/components/library/manager-list';
 import { VisibilityBadge } from '@/components/library/visibility-badge';
 import { VisibilityButton } from '@/components/library/visibility-button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -58,32 +55,14 @@ export default function Library({ collection }: { collection: LibraryCollection 
 function CollectionPanel({ collection }: { collection: LibraryCollection }) {
     const [page, setPage] = useState(1);
     const [refresh, setRefresh] = useState(0);
-    const [loaded, setLoaded] = useState<{ key: string; result?: ItemPage<CollectionItem>; error?: string }>();
     const [editor, setEditor] = useState<{ item: CollectionItem | null } | null>(null);
     const [deletion, setDeletion] = useState<CollectionItem | null>(null);
     const [notice, setNotice] = useState('');
     const [copyError, setCopyError] = useState('');
-    const query = `page=${page}`;
-    const key = `${refresh}:${query}`;
-    const visible = loaded?.key === key ? loaded : undefined;
-    const result = visible?.result;
+    const visible = useManagerPage<CollectionItem>(`/library/${collection}?page=${page}`, refresh);
+    const result = visible?.page;
     const { title, singular, action } = collections[collection];
     const Icon = icons[collection];
-
-    useEffect(() => {
-        let active = true;
-        void fetchItemPage(collection, query).then(
-            (result) => {
-                if (active) setLoaded({ key, result });
-            },
-            (failure: unknown) => {
-                if (active) setLoaded({ key, error: errorMessage(failure) });
-            },
-        );
-        return () => {
-            active = false;
-        };
-    }, [collection, key, query]);
 
     async function copyUrl(url: string) {
         setCopyError('');
@@ -97,7 +76,7 @@ function CollectionPanel({ collection }: { collection: LibraryCollection }) {
     }
 
     function removed() {
-        if (result?.data.length === 1 && page > 1) setPage(page - 1);
+        if (result?.data.length === 1 && page > 1) setPage((current) => (current === page ? page - 1 : current));
         setRefresh((value) => value + 1);
         setNotice('Deleted.');
         setDeletion(null);
@@ -224,20 +203,14 @@ function CollectionPanel({ collection }: { collection: LibraryCollection }) {
                                                     <VisibilityButton
                                                         item={item}
                                                         onChanged={(visibility) =>
-                                                            setLoaded((current) => {
-                                                                if (!current?.result) return current;
-                                                                return {
-                                                                    ...current,
-                                                                    result: {
-                                                                        ...current.result,
-                                                                        data: current.result.data.map((row) =>
-                                                                            row.id === item.id
-                                                                                ? { ...row, ...visibility }
-                                                                                : row,
-                                                                        ),
-                                                                    },
-                                                                };
-                                                            })
+                                                            visible.updatePage((current) => ({
+                                                                ...current,
+                                                                data: current.data.map((row) =>
+                                                                    row.id === item.id
+                                                                        ? { ...row, ...visibility }
+                                                                        : row,
+                                                                ),
+                                                            }))
                                                         }
                                                     />
                                                 )}

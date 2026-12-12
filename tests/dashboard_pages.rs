@@ -1,4 +1,8 @@
+mod support;
+use support::Queries;
+
 use app::models::{ShortLink, Snippet, StoredFile, User};
+use laravel::db;
 use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::time::Timestamp;
@@ -50,24 +54,36 @@ async fn protected_pages_redirect_guests_and_separate_user_and_admin_access(app:
 async fn overview_shows_only_the_ten_newest_available_files_owned_by_the_user(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
     let other = User::factory().create().await?;
+    let start = laravel::now();
+    app.travel_to(start.clone());
     let mut ids = Vec::new();
-    for number in 0..13 {
+    for number in 0..166 {
+        if number == 150 {
+            app.travel(1.minutes());
+        } else if number == 165 {
+            app.travel_to(start.clone());
+        }
         let file = create!(StoredFile {
-            user_id: if number == 12 { other.id } else { user.id },
+            user_id: if number < 150 && number % 2 == 0 || number == 164 {
+                other.id
+            } else {
+                user.id
+            },
             identifier: format!("recent-{number}"),
             storage_key: format!("recent-key-{number}"),
             name: format!("file-{number}.txt"),
             mime_type: "text/plain",
             size: 12_u64,
             is_public: false,
-            is_deleting: number == 11,
+            is_deleting: number == 163,
         })
         .await?;
-        if (1..=10).contains(&number) {
+        if (153..=162).contains(&number) {
             ids.push(file.id);
         }
     }
 
+    let queries = Queries::listen();
     ids.reverse();
     app.get("/dashboard")
         .acting_as(&user)
@@ -75,11 +91,36 @@ async fn overview_shows_only_the_ten_newest_available_files_owned_by_the_user(ap
         .assert_ok()
         .assert_inertia()
         .has_count("recent_files", 10)
+        .equals("stats.pending_deletions", 1)
         .satisfies("recent_files", |files: Vec<serde_json::Value>| {
             files.iter().filter_map(|file| file["id"].as_u64()).eq(ids)
         });
 
+    let queries = queries.take();
+    let sql = queries
+        .iter()
+        .find(|query| query.contains("from stored_files ") && query.contains("order by"))
+        .unwrap_or_else(|| panic!("No recent files query in {queries:?}"));
+    let plan = db::default_connection()?
+        .query(db::AssertSqlSafe(format!("EXPLAIN QUERY PLAN {sql}")))
+        .bind(user.id)
+        .bind(false)
+        .select_as::<QueryPlan>()
+        .await?;
+    assert!(
+        plan.iter().any(|step| step
+            .detail
+            .contains("stored_files_user_id_is_deleting_created_at_id_index")),
+        "{plan:?}"
+    );
+    assert!(plan.iter().all(|step| !step.detail.contains("TEMP B-TREE")), "{plan:?}");
+
     Ok(())
+}
+
+#[derive(Debug, db::FromRow)]
+struct QueryPlan {
+    detail: String,
 }
 
 #[laravel::test]
@@ -169,7 +210,7 @@ async fn dashboards_report_personal_and_instance_totals(app: Application) -> lar
         .component("Dashboard")
         .equals(
             "stats",
-            json!({ "storage_bytes": 24, "files": 1, "snippets": 1, "short_links": 0 }),
+            json!({ "storage_bytes": 24, "files": 1, "pending_deletions": 0, "snippets": 1, "short_links": 0 }),
         )
         .equals("quota_bytes", 2048);
     app.get("/admin")
@@ -182,7 +223,7 @@ async fn dashboards_report_personal_and_instance_totals(app: Application) -> lar
         .equals(
             "stats",
             json!({
-                "storage_bytes": 1024, "files": 2, "snippets": 1, "short_links": 1, "users": 2
+                "storage_bytes": 1024, "files": 2, "pending_deletions": 0, "snippets": 1, "short_links": 1, "users": 2
             }),
         );
     app.get("/admin/settings")

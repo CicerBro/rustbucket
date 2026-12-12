@@ -1,4 +1,8 @@
-use app::models::User;
+mod support;
+use support::Queries;
+
+use app::models::{Snippet, User};
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 
 #[laravel::test(app = with_default_theme)]
@@ -140,6 +144,8 @@ async fn only_the_owner_can_manage_a_snippet(app: Application) -> laravel::Resul
         .await
         .assert_ok()
         .assert_json_count_at("data", 0);
+
+    let queries = Queries::listen();
     app.get("/api/snippets")
         .acting_as(&owner)
         .await
@@ -147,10 +153,49 @@ async fn only_the_owner_can_manage_a_snippet(app: Application) -> laravel::Resul
         .assert_json_path("data.0.title", "Notes")
         .assert_json_path("data.0.preview_url", created["preview_url"].clone())
         .assert_json_missing_path("data.0.content");
+    {
+        let queries = queries.take();
+        let listing = queries
+            .iter()
+            .find(|query| query.contains("from snippets ") && query.contains("order by"))
+            .unwrap();
+        assert!(!listing.contains('*') && !listing.contains("content"), "{listing}");
+    }
+
+    app.get(&path)
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_json_path("content", "Notes for another day");
 
     app.delete(&path).acting_as(&owner).await.assert_no_content();
     app.get(&path).acting_as(&owner).await.assert_not_found();
 
+    Ok(())
+}
+
+#[laravel::test]
+async fn account_cleanup_disables_existing_snippet_urls(app: Application) -> laravel::Result<()> {
+    let mut owner = User::factory().create().await?;
+    for (identifier, is_public) in [("public-notes", true), ("private-notes", false)] {
+        create!(Snippet {
+            user_id: owner.id,
+            identifier,
+            title: "Notes",
+            content: "Account notes",
+            is_public,
+        })
+        .await?;
+    }
+
+    app.get("/s/public-notes").await.assert_ok();
+    app.get("/s/public-notes/raw").await.assert_ok();
+    app.get("/s/private-notes").acting_as(&owner).await.assert_ok();
+    update!(owner { is_deleting: true }).await?;
+
+    app.get("/s/public-notes").await.assert_not_found();
+    app.get("/s/public-notes/raw").await.assert_not_found();
+    app.get("/s/private-notes").acting_as(&owner).await.assert_not_found();
     Ok(())
 }
 

@@ -6,7 +6,8 @@ import { ButtonLink } from '@/components/button-link';
 import { FileTypeIcon } from '@/components/library/file-type-icon';
 import { FileUploadDialog } from '@/components/library/file-upload-dialog';
 import { MediaLightbox, type LightboxMedia } from '@/components/library/gallery-lightbox';
-import { ImagePreview, isHeif, type ImageSources } from '@/components/library/image-preview';
+import { ImagePreview } from '@/components/library/image-preview';
+import type { ImageSources } from '@/components/library/image-sources';
 import { ManagerBrowser } from '@/components/library/manager-browser';
 import { VisibilityBadge } from '@/components/library/visibility-badge';
 import { Card, CardContent, CardTitle } from '@/components/ui/card';
@@ -207,22 +208,18 @@ function GalleryGrid({ media, availableThumbnails }: { media: GalleryItem[]; ava
                 <li key={item.id} className="min-w-0">
                     <Card size="sm" className="group/tile relative h-full gap-0 border py-0">
                         <div className="grid aspect-[4/3] place-items-center overflow-hidden bg-muted">
-                            {item.sources.thumbnail || (item.sources.original && !isHeif(item.mime_type)) ? (
-                                <ImagePreview
-                                    key={availableThumbnails.has(item.id) ? 'available' : 'initial'}
-                                    sources={item.sources}
-                                    mimeType={item.mime_type}
-                                    alt=""
-                                    className="size-full object-cover transition-transform duration-200 motion-safe:group-hover/tile:scale-105"
-                                    fallback={
-                                        <FileTypeIcon name={item.name} mimeType={item.mime_type} className="size-12" />
-                                    }
-                                    preferThumbnail
-                                    priority={position === 0}
-                                />
-                            ) : (
-                                <FileTypeIcon name={item.name} mimeType={item.mime_type} className="size-12" />
-                            )}
+                            <ImagePreview
+                                key={availableThumbnails.has(item.id) ? 'available' : 'initial'}
+                                sources={item.sources}
+                                mimeType={item.mime_type}
+                                alt=""
+                                className="size-full object-cover transition-transform duration-200 motion-safe:group-hover/tile:scale-105"
+                                fallback={
+                                    <FileTypeIcon name={item.name} mimeType={item.mime_type} className="size-12" />
+                                }
+                                preferThumbnail
+                                priority={position === 0}
+                            />
                         </div>
                         <CardContent className="grid min-w-0 gap-2 p-3">
                             <CardTitle className="truncate text-sm" title={item.name}>

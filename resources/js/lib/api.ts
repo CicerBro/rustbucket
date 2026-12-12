@@ -1,12 +1,14 @@
 export class ApiError extends Error {
-    constructor(
-        readonly status: number,
-        message: string,
-        readonly fields: Record<string, string[]> = {},
-        readonly retryAfterSeconds?: number,
-    ) {
+    readonly status: number;
+    readonly fields: Record<string, string[]>;
+    readonly retryAfterSeconds?: number;
+
+    constructor(status: number, message: string, fields: Record<string, string[]> = {}, retryAfterSeconds?: number) {
         super(message);
         this.name = 'ApiError';
+        this.status = status;
+        this.fields = fields;
+        this.retryAfterSeconds = retryAfterSeconds;
     }
 }
 
@@ -56,6 +58,13 @@ export async function requestJson<T = void>(
         response.status,
         error?.message ?? (response.status === 401 ? 'Please sign in again.' : 'The request could not be completed.'),
         error?.errors,
-        response.headers.has('retry-after') ? Number(response.headers.get('retry-after')) : undefined,
+        retryAfterSeconds(response.headers.get('retry-after')),
     );
+}
+
+function retryAfterSeconds(value: string | null) {
+    if (value === null) return undefined;
+    if (/^\d+$/.test(value)) return Number(value);
+    const seconds = Math.ceil((Date.parse(value) - Date.now()) / 1000);
+    return Number.isFinite(seconds) ? Math.max(0, seconds) : undefined;
 }

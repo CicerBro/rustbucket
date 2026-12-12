@@ -1,3 +1,4 @@
+use laravel::db;
 use laravel::http::{Created, IntoResponse, NoContent};
 use laravel::model::create;
 use laravel::prelude::*;
@@ -16,20 +17,51 @@ pub struct NewApiKey {
     expires_in_days: Option<i64>,
 }
 
+#[laravel::query]
+pub struct ApiKeyListOptions {
+    paginated: Option<bool>,
+}
+
 #[derive(Serialize)]
 struct IssuedKey {
     api_key: ApiKey,
     token: String,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Response> {
-    let keys = ApiKey::query()
-        .filter(ApiKey::user_id.eq(user.id))
-        .order_by(ApiKey::id.desc())
-        .get()
-        .await?;
+#[derive(db::FromRow, Serialize)]
+struct ApiKeyMetadata {
+    id: u64,
+    user_id: u64,
+    name: String,
+    expires_at: Timestamp,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
 
-    Ok(Json(keys).with_header("cache-control", "no-store"))
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(options): Query<ApiKeyListOptions>,
+) -> laravel::Result<Response> {
+    let keys = db::table("api_keys")
+        .select((
+            ApiKey::id,
+            ApiKey::user_id,
+            ApiKey::name,
+            ApiKey::expires_at,
+            ApiKey::created_at,
+            ApiKey::updated_at,
+        ))
+        .filter(ApiKey::user_id.eq(user.id))
+        .order_by(ApiKey::id.desc());
+
+    let response = if options.paginated == Some(true) {
+        let page = keys.cursor_paginate::<ApiKeyMetadata>(25).await?.with_query_string();
+        Json(page).into_response()
+    } else {
+        Json(keys.get::<ApiKeyMetadata>().await?).into_response()
+    };
+
+    Ok(response.with_header("cache-control", "no-store"))
 }
 
 pub async fn store(

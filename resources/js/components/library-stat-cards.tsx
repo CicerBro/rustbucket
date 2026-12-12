@@ -5,6 +5,7 @@ import { formatBytes } from '@/lib/format-bytes';
 
 export type LibraryStats = {
     storage_bytes: number;
+    pending_deletions: number;
     files: number;
     snippets: number;
     short_links: number;
@@ -28,7 +29,15 @@ export function LibraryStatCards({
             icon: HardDriveIcon,
             detail: quotaBytes == null ? null : `of ${formatBytes(quotaBytes)} quota`,
         },
-        { label: 'Files', value: counts.format(stats.files), icon: FileIcon },
+        {
+            label: 'Files',
+            value: counts.format(stats.files),
+            icon: FileIcon,
+            detail:
+                stats.pending_deletions > 0
+                    ? `${counts.format(stats.pending_deletions)} pending deletion and still using storage`
+                    : null,
+        },
         { label: 'Snippets', value: counts.format(stats.snippets), icon: SquareCodeIcon },
         { label: 'Short links', value: counts.format(stats.short_links), icon: LinkIcon },
     ];

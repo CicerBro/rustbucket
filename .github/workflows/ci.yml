@@ -19,35 +19,42 @@ jobs:
         env:
             CARGO_TERM_COLOR: always
             CARGO_INCREMENTAL: 0
+            RUSTUP_TOOLCHAIN: nightly-2026-12-12
             # Override .cargo/config.toml's shared local build-dir for rust-cache...
             CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
         steps:
-            - uses: actions/checkout@v7
-
-            - uses: dtolnay/rust-toolchain@nightly
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  components: rustfmt, clippy
+                  persist-credentials: false
+
+            - name: Install Rust toolchain
+              run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy --no-self-update
 
             - name: Check formatting
               run: cargo fmt --check
 
-            - uses: Swatinem/rust-cache@v2
+            - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
               with:
                   cache-on-failure: true
 
             - name: Lint
-              run: cargo clippy --all-targets -- -D warnings
+              run: cargo clippy --locked --all-targets -- -D warnings
 
             - name: Test
-              run: cargo test
+              run: cargo test --locked
+
+            - name: Build with S3 storage
+              run: cargo build --locked --features s3 --bin rustbucket
 
     frontend:
         name: Frontend
         runs-on: ubuntu-latest
         steps:
-            - uses: actions/checkout@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
 
-            - uses: actions/setup-node@v7
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 24
                   cache: npm
@@ -61,5 +68,22 @@ jobs:
             - name: Lint and format
               run: npm run check
 
+            - name: Test
+              run: npm test
+
             - name: Build assets
               run: npm run build
+
+    container:
+        name: Release image
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Build release image
+              run: docker build --tag rustbucket:ci .
+
+            - name: Smoke test release image
+              run: sh scripts/smoke-container.sh rustbucket:ci

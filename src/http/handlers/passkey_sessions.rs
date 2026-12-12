@@ -35,7 +35,7 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(input): Valid<Asser
         .identify_discoverable_authentication(&credential)
         .map_err(|_| invalid_assertion())?;
     let user = User::query()
-        .filter(User::passkey_user_handle.eq(handle.to_string()))
+        .filter(User::passkey_user_handle.eq(handle.to_string()) & User::can_access())
         .first()
         .await?
         .ok_or_else(invalid_assertion)?;

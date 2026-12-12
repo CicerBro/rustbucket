@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 
-import { ButtonLink } from '@/components/button-link';
-import { FolderSelect, useFolders } from '@/components/library/folder-select';
+import { FolderSelect } from '@/components/library/folder-select';
 import { addFileToFolder } from '@/components/library/folders';
 import { errorMessage } from '@/components/library/items';
+import type { NamedOption } from '@/components/library/selector-options';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -29,12 +29,7 @@ export function FileFolderEditor({
     onAdded?: () => void;
     currentFolderId?: number;
 }) {
-    const folderResult = useFolders();
-    const result = folderResult && {
-        ...folderResult,
-        folders: folderResult.folders.filter((folder) => folder.id !== currentFolderId),
-    };
-    const [folder, setFolder] = useState<number | null>(null);
+    const [folder, setFolder] = useState<NamedOption | null>(null);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
 
@@ -45,9 +40,8 @@ export function FileFolderEditor({
         setSaving(true);
         setError('');
         try {
-            await addFileToFolder(folder, file.id);
-            const name = result?.folders.find((item) => item.id === folder)?.name;
-            toast.add({ title: 'File added to folder', description: name, type: 'success' });
+            await addFileToFolder(folder.id, file.id);
+            toast.add({ title: 'File added to folder', description: folder.name, type: 'success' });
             onAdded?.();
             close();
         } catch (failure) {
@@ -69,44 +63,28 @@ export function FileFolderEditor({
                     <DialogTitle>Add to folder</DialogTitle>
                     <DialogDescription className="wrap-anywhere">{file.name}</DialogDescription>
                 </DialogHeader>
-                {result && !result.error && result.folders.length === 0 ? (
-                    <>
-                        <p className="text-sm text-muted-foreground">
-                            {currentFolderId
-                                ? 'Create another folder to add this file there.'
-                                : 'Create a folder to organize this file.'}
-                        </p>
-                        <DialogFooter>
-                            <ButtonLink href="/dashboard/files" variant="outline">
-                                Open Files
-                            </ButtonLink>
-                        </DialogFooter>
-                    </>
-                ) : (
-                    <form className="flex flex-col gap-4" onSubmit={(event) => void addFile(event)}>
-                        <FolderSelect
-                            label="Folder"
-                            result={result}
-                            value={folder}
-                            onChange={setFolder}
-                            disabled={saving}
-                        />
-                        {error && (
-                            <Alert variant="destructive">
-                                <AlertDescription>{error}</AlertDescription>
-                            </Alert>
-                        )}
-                        <DialogFooter>
-                            <DialogClose render={<Button disabled={saving} variant="outline" type="button" />}>
-                                Close
-                            </DialogClose>
-                            <Button type="submit" disabled={saving || folder === null}>
-                                {saving && <Spinner data-icon="inline-start" />}
-                                Add to folder
-                            </Button>
-                        </DialogFooter>
-                    </form>
-                )}
+                <form className="flex flex-col gap-4" onSubmit={(event) => void addFile(event)}>
+                    <FolderSelect
+                        value={folder}
+                        onChange={setFolder}
+                        currentFolderId={currentFolderId}
+                        disabled={saving}
+                    />
+                    {error && (
+                        <Alert variant="destructive">
+                            <AlertDescription>{error}</AlertDescription>
+                        </Alert>
+                    )}
+                    <DialogFooter>
+                        <DialogClose render={<Button disabled={saving} variant="outline" type="button" />}>
+                            Close
+                        </DialogClose>
+                        <Button type="submit" disabled={saving || folder === null}>
+                            {saving && <Spinner data-icon="inline-start" />}
+                            Add to folder
+                        </Button>
+                    </DialogFooter>
+                </form>
             </DialogContent>
         </Dialog>
     );

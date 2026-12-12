@@ -19,6 +19,18 @@ for source in Cargo.toml Cargo.lock rust-toolchain.toml build.rs src database re
     cp -R "$project/$source" "$stage/source/"
 done
 
+patch_registry_source() {
+    if ! awk -v original="$2" -v replacement="$3" '
+        $0 == original { $0 = replacement; matches++ }
+        { print }
+        END { exit (matches != 1) }
+    ' "$1" > "$stage/source.tmp"; then
+        printf 'Expected one matching source line in %s\n' "$1" >&2
+        exit 1
+    fi
+    mv "$stage/source.tmp" "$1"
+}
+
 (
     cd "$stage/source"
     export CARGO_HOME="$stage/cargo-home" CARGO_TARGET_DIR="$stage/target" CARGO_BUILD_BUILD_DIR="$stage/target"
@@ -27,18 +39,14 @@ done
     # Laravel 0.3.0 stores these paths as literals that trim-paths cannot remap.
     # Work on disposable registry copies and leave the installed crates intact.
     for file in "$CARGO_HOME"/registry/src/*/laravel-rust-macros-*/src/embed.rs; do
-        if [ -f "$file" ]; then
-            sed 's@let directory = path_string(\&directory)?;@let directory = format!("/cargo/embedded/{relative}");@' \
-                "$file" > "$stage/source.tmp"
-            mv "$stage/source.tmp" "$file"
-        fi
+        patch_registry_source "$file" \
+            '    let directory = path_string(&directory)?;' \
+            '    let directory = format!("/cargo/embedded/{relative}");'
     done
     for file in "$CARGO_HOME"/registry/src/*/laravel-rust-http-*/src/errors/page.rs; do
-        if [ -f "$file" ]; then
-            sed 's@Path::new(env!("CARGO_MANIFEST_DIR"))@Path::new("/cargo/laravel-rust-http")@' \
-                "$file" > "$stage/source.tmp"
-            mv "$stage/source.tmp" "$file"
-        fi
+        patch_registry_source "$file" \
+            '            Path::new(env!("CARGO_MANIFEST_DIR"))' \
+            '            Path::new("/cargo/laravel-rust-http")'
     done
 
     cargo build --locked --release --bin rustbucket "$@"

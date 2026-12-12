@@ -1,6 +1,6 @@
 use app::models::{Folder, StoredFile, User};
 use laravel::http::client::Attachment;
-use laravel::model::create;
+use laravel::model::{create, update};
 use laravel::storage;
 use laravel::testing::prelude::*;
 
@@ -125,6 +125,86 @@ async fn manager_browses_root_files_and_folder_uploads_without_duplicate_records
         .await
         .assert_ok()
         .assert_json_count_at("data", 2);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn folder_batch_rejects_an_invalid_selection_before_attaching(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let folder = create!(Folder {
+        user_id: owner.id,
+        name: "Receipts",
+    })
+    .await?;
+    let file = store_file(&owner, "receipt.txt").await?;
+    let foreign = store_file(&other, "foreign.txt").await?;
+    let path = format!("/library/folders/{}/files", folder.id);
+
+    app.put(&path)
+        .json(json!({ "ids": [file.id] }))
+        .await
+        .assert_unauthorized();
+    app.put(&path)
+        .acting_as(&other)
+        .json(json!({ "ids": [foreign.id] }))
+        .await
+        .assert_not_found();
+    for ids in [vec![], vec![file.id, file.id], (1..=101).collect()] {
+        app.put(&path)
+            .acting_as(&owner)
+            .json(json!({ "ids": ids }))
+            .await
+            .assert_unprocessable()
+            .assert_invalid(&["ids"]);
+    }
+    for unavailable in [foreign.id, foreign.id + 100_000] {
+        app.put(&path)
+            .acting_as(&owner)
+            .json(json!({ "ids": [file.id, unavailable] }))
+            .await
+            .assert_not_found();
+    }
+    app.assert_database_count("folder_file", 0).await;
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn folder_batch_attaches_available_files_and_reports_deleting_files_on_retry(
+    app: Application,
+) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let folder = create!(Folder {
+        user_id: owner.id,
+        name: "Receipts",
+    })
+    .await?;
+    let mut ids = Vec::new();
+    for number in 1..=30 {
+        ids.push(store_file(&owner, &format!("receipt-{number}.txt")).await?.id);
+    }
+    ids.reverse();
+    folder.files().attach(ids[0]).await?;
+    let mut deleting = store_file(&owner, "deleting.txt").await?;
+    update!(deleting { is_deleting: true }).await?;
+    let mut selection = ids.clone();
+    selection.insert(1, deleting.id);
+    let path = format!("/library/folders/{}/files", folder.id);
+
+    for _ in 0..2 {
+        app.put(&path)
+            .acting_as(&owner)
+            .json(json!({ "ids": selection }))
+            .await
+            .assert_ok()
+            .assert_json_path("added_ids", json!(ids))
+            .assert_json_path("remaining_ids", json!([deleting.id]));
+        app.assert_database_count("folder_file", 30).await;
+        app.assert_database_missing("folder_file", json!({ "file_id": deleting.id }))
+            .await;
+    }
 
     Ok(())
 }

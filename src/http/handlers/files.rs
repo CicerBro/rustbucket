@@ -1,5 +1,6 @@
+use laravel::db;
 use laravel::http::{Created, NoContent, UploadedFile};
-use laravel::model::update;
+use laravel::model::{ManyToMany, Model, update};
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
 use laravel::storage;
@@ -48,7 +49,7 @@ pub async fn index(
     Authenticated(owner): Authenticated<User>,
     Query(filters): Query<FileFilters>,
 ) -> laravel::Result<Json<Paginator<FileResource>>> {
-    let mut query = StoredFile::query().filter(StoredFile::user_id.eq(owner.id) & StoredFile::is_deleting.eq(false));
+    let mut query = StoredFile::query().filter(StoredFile::available_to(owner.id));
     if let Some(name) = filters.q {
         query = query.filter(StoredFile::name.contains(name));
     }
@@ -139,6 +140,7 @@ pub async fn shared(Params(identifier): Params<String>) -> laravel::Result<Respo
         .filter(
             StoredFile::identifier.eq(identifier) & StoredFile::is_public.eq(true) & StoredFile::is_deleting.eq(false),
         )
+        .filter(User::active_owner(StoredFile::user_id))
         .first_or_fail()
         .await?;
     let inline = matches!(
@@ -146,6 +148,21 @@ pub async fn shared(Params(identifier): Params<String>) -> laravel::Result<Respo
         Some(PreviewKind::Image | PreviewKind::Video | PreviewKind::Audio)
     );
     serve(&file, inline)
+}
+
+pub(super) async fn attach_available<P: Model>(
+    related: ManyToMany<P, StoredFile>,
+    user: &User,
+    file_id: u64,
+) -> laravel::Result<()> {
+    let file = StoredFile::available_or_fail(user, file_id).await?;
+    if let Err(error) = related.attach(file.id).await
+        && !db::is_unique_violation(&error)
+    {
+        return Err(error);
+    }
+
+    Ok(())
 }
 
 pub(super) fn serve(file: &StoredFile, inline: bool) -> laravel::Result<Response> {

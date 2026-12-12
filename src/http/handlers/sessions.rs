@@ -8,7 +8,8 @@ use laravel::time::Timestamp;
 use laravel::validation::{ValidRequest, invalid};
 use serde_json::json;
 
-use super::{dashboard, password_confirmations, two_factor_authentication, two_factor_challenges};
+use super::{dashboard, password_confirmations, two_factor_challenges};
+use crate::actions::two_factor;
 use crate::config::passkeys::relying_party;
 use crate::models::User;
 
@@ -29,15 +30,11 @@ pub async fn create() -> Page {
 
 pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Credentials>) -> laravel::Result<Response> {
     two_factor_challenges::clear(&session);
-    let Some(user) = auth
-        .validate(&input.email, &input.password)
-        .await?
-        .filter(|user| !user.is_deleting)
-    else {
+    let Some(user) = auth.validate(&input.email, &input.password).await? else {
         invalid!(email => "These credentials do not match our records.");
     };
     let inertia = input.request().header("X-Inertia") == Some("true");
-    if let Some(credential_id) = two_factor_authentication::active_id(user.id).await? {
+    if let Some(credential_id) = two_factor::active_id(user.id).await? {
         two_factor_challenges::begin(&session, user.id, credential_id)?;
         let response = if inertia {
             Response::new(Redirect::to(two_factor_challenges::PATH))
@@ -85,6 +82,7 @@ pub(super) async fn record_sign_in(session: &Session, user: &User) {
 
     // Sign-in activity should not modify the account's profile timestamp.
     if let Err(error) = db::table("users")
+        .filter(User::can_access())
         .filter(User::id.eq(user.id) & (User::last_signed_in_at.is_null() | User::last_signed_in_at.lt(signed_in_at)))
         .update(db::values! { last_signed_in_at: signed_in_at })
         .await

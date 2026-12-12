@@ -20,6 +20,13 @@ pub struct StoredFile {
     #[default]
     #[serde(skip)]
     pub is_deleting: bool,
+    #[serde(skip)]
+    pub deletion_started_at: Option<Timestamp>,
+    #[serde(skip)]
+    pub deletion_retry_at: Option<Timestamp>,
+    #[default]
+    #[serde(skip)]
+    pub deletion_attempts: u32,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
@@ -30,6 +37,10 @@ pub struct StoredFile {
 }
 
 impl StoredFile {
+    pub(crate) fn available_to(user_id: u64) -> laravel::db::Condition {
+        Self::user_id.eq(user_id) & Self::is_deleting.eq(false)
+    }
+
     pub async fn owned_or_fail(user: &User, id: u64) -> laravel::Result<Self> {
         let file = Self::query().filter(Self::id.eq(id)).first_or_fail().await?;
         user.authorize(StoredFilePolicy::manage, &file).await?;

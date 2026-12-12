@@ -47,6 +47,7 @@ zip = { version = "9.9", default-features = false }
 async-trait = "0.1"
 passkey = { version = "0.6", features = ["rust-crypto"] }
 passkey-types = { version = "0.6", features = ["serialize_bytes_as_base64_string"] }
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 
 [profile.release]
 strip = "symbols"

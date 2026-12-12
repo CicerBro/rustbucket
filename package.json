@@ -3,9 +3,11 @@
     "license": "WTFPL",
     "type": "module",
     "scripts": {
-        "dev": "concurrently --kill-others --names server,queue,vite --prefix-colors blue,green,magenta \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:vite\"",
-        "dev:server": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run\"",
-        "dev:queue": "nodemon --watch src --watch database/migrations --watch database/schema --watch Cargo.toml --watch Cargo.lock --watch .env --ext rs,sql,toml,lock,env --delay 300ms --signal SIGTERM --exec \"cargo run --quiet -- queue:work\"",
+        "dev": "concurrently --kill-others --names server,queue,scheduler,vite --prefix-colors blue,green,yellow,magenta \"npm run dev:server\" \"npm run dev:queue\" \"npm run dev:scheduler\" \"npm run dev:vite\"",
+        "dev:server": "nodemon --exec \"cargo run\"",
+        "dev:queue": "nodemon --exec \"cargo run --quiet -- queue:work\"",
+        "dev:scheduler": "nodemon --exec \"cargo run --quiet -- schedule:work\"",
+        "test": "node --test tests/frontend/*.test.mjs",
         "dev:vite": "vp dev",
         "build": "vp build",
         "build:ssr": "vp build && vp build --ssr",
@@ -21,7 +23,6 @@
         "@codemirror/language-data": "^6.5.2",
         "@codemirror/state": "^6.7.6",
         "@codemirror/view": "^6.44.3",
-        "@discourse/heic": "^1.0.0",
         "@fontsource-variable/geist": "^5.3.1",
         "@fontsource-variable/inter": "^5.3.1",
         "@inertiajs/react": "^3.11.0",
@@ -58,6 +59,19 @@
             "minimatch": "11.0.12"
         },
         "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000"
+    },
+    "nodemonConfig": {
+        "delay": 300,
+        "ext": "rs,sql,toml,lock,env",
+        "signal": "SIGTERM",
+        "watch": [
+            "src",
+            "database/migrations",
+            "database/schema",
+            "Cargo.toml",
+            "Cargo.lock",
+            ".env"
+        ]
     },
     "engines": {
         "node": "^22.18.0 || ^24.11.0 || >=26.0.0"

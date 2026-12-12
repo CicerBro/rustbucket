@@ -24,7 +24,7 @@ pub async fn index(
         Some(id) => Some(Folder::owned_or_fail(&owner, id).await?),
         None => None,
     };
-    let zip_enabled = InstanceSettings::load().await?.folder_zip_enabled;
+    let zip_enabled = InstanceSettings::for_page().await?.folder_zip_enabled;
     let max_file_bytes = laravel::config().section::<Vault>().max_file_bytes;
 
     Ok(inertia::render("Files", props! { folder, zip_enabled, max_file_bytes }))
