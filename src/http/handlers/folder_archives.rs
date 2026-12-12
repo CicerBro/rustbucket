@@ -1,16 +1,10 @@
 use laravel::http::{Download, IntoResponse};
-use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 use laravel::stream::StreamExt;
 use tokio_util::io::ReaderStream;
 
 use crate::actions::folder_archives;
 use crate::models::{Folder, InstanceSettings, User};
-
-pub async fn index() -> laravel::Result<Page> {
-    let zip_enabled = InstanceSettings::load().await?.folder_zip_enabled;
-    Ok(inertia::render("Folders", props! { zip_enabled }))
-}
 
 pub async fn show(Authenticated(user): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Response> {
     let folder = Folder::owned_or_fail(&user, id).await?;

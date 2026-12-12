@@ -25,7 +25,13 @@ export type LibraryItem = FileItem | SnippetItem | ShortLinkItem;
 export type SnippetDetail = SnippetItem & { content: string };
 export type Language = { token: string; name: string; extensions: string[] };
 
-export type ItemPage = { data: LibraryItem[]; current_page: number; last_page: number; total: number };
+type CollectionItems = {
+    files: FileItem;
+    snippets: SnippetItem;
+    'short-links': ShortLinkItem;
+};
+
+export type ItemPage<T = LibraryItem> = { data: T[]; current_page: number; last_page: number; total: number };
 
 export function errorMessage(error: unknown) {
     return error instanceof Error ? error.message : 'Something went wrong. Try again.';
@@ -37,8 +43,8 @@ export function itemName(item: PreviewFile | SnippetItem | ShortLinkItem) {
     return `/l/${item.identifier}`;
 }
 
-export function fetchItemPage(collection: Collection, query: string) {
-    return requestJson<ItemPage>(`/library/${collection}?${query}`);
+export function fetchItemPage<C extends Collection>(collection: C, query: string) {
+    return requestJson<ItemPage<CollectionItems[C]>>(`/library/${collection}?${query}`);
 }
 
 export async function fetchTags() {

@@ -17,8 +17,22 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { requestJson } from '@/lib/api';
 
-export function FileFolderEditor({ file, close }: { file: { id: number; name: string }; close: () => void }) {
-    const result = useFolders();
+export function FileFolderEditor({
+    file,
+    close,
+    onAdded,
+    currentFolderId,
+}: {
+    file: { id: number; name: string };
+    close: () => void;
+    onAdded?: () => void;
+    currentFolderId?: number;
+}) {
+    const folderResult = useFolders();
+    const result = folderResult && {
+        ...folderResult,
+        folders: folderResult.folders.filter((folder) => folder.id !== currentFolderId),
+    };
     const [folder, setFolder] = useState<number | null>(null);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
@@ -35,6 +49,7 @@ export function FileFolderEditor({ file, close }: { file: { id: number; name: st
             await requestJson(`/library/folders/${folder}/files/${file.id}`, { method: 'PUT' });
             const name = result?.folders.find((item) => item.id === folder)?.name;
             setNotice(name ? `Added to ${name}.` : 'Added to folder.');
+            onAdded?.();
         } catch (failure) {
             setError(errorMessage(failure));
         } finally {
@@ -56,10 +71,14 @@ export function FileFolderEditor({ file, close }: { file: { id: number; name: st
                 </DialogHeader>
                 {result && !result.error && result.folders.length === 0 ? (
                     <>
-                        <p className="text-sm text-muted-foreground">Create a folder to organize this file.</p>
+                        <p className="text-sm text-muted-foreground">
+                            {currentFolderId
+                                ? 'Create another folder to add this file there.'
+                                : 'Create a folder to organize this file.'}
+                        </p>
                         <DialogFooter>
-                            <ButtonLink href="/dashboard/folders" variant="outline">
-                                Manage folders
+                            <ButtonLink href="/dashboard/files" variant="outline">
+                                Open Files
                             </ButtonLink>
                         </DialogFooter>
                     </>

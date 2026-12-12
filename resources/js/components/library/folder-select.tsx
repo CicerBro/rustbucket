@@ -9,11 +9,10 @@ type Folder = { id: number; name: string };
 type FolderPage = { data: Folder[]; last_page: number };
 type FolderResult = { folders: Folder[]; error?: string };
 
-export function useFolders(enabled = true) {
+export function useFolders() {
     const [result, setResult] = useState<FolderResult>();
 
     useEffect(() => {
-        if (!enabled) return;
         let active = true;
 
         async function loadFolders() {
@@ -32,9 +31,9 @@ export function useFolders(enabled = true) {
         return () => {
             active = false;
         };
-    }, [enabled]);
+    }, []);
 
-    return enabled ? result : undefined;
+    return result;
 }
 
 export function FolderSelect({
@@ -42,31 +41,25 @@ export function FolderSelect({
     result,
     value,
     onChange,
-    allowNoFolder = false,
     disabled = false,
-    unavailable = false,
 }: {
     label: string;
     result: FolderResult | undefined;
     value: number | null;
     onChange: (value: number | null) => void;
-    allowNoFolder?: boolean;
     disabled?: boolean;
-    unavailable?: boolean;
 }) {
     const id = useId();
     const items = (result?.folders ?? []).map((folder) => ({ value: String(folder.id), label: folder.name }));
-    if (allowNoFolder) items.unshift({ value: 'none', label: 'No folder' });
-    const selection = value !== null ? String(value) : allowNoFolder ? 'none' : null;
-    const error = result?.error ?? (unavailable ? 'That folder is unavailable. Select another destination.' : null);
+    const error = result?.error;
 
     return (
         <Field data-invalid={Boolean(error)}>
             <FieldLabel htmlFor={id}>{label}</FieldLabel>
             <Select
                 items={items}
-                value={selection}
-                onValueChange={(selected) => onChange(selected && selected !== 'none' ? Number(selected) : null)}
+                value={value === null ? null : String(value)}
+                onValueChange={(selected) => onChange(selected === null ? null : Number(selected))}
                 disabled={disabled || items.length === 0}
             >
                 <SelectTrigger

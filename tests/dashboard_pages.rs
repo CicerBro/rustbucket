@@ -86,7 +86,7 @@ async fn overview_shows_only_the_ten_newest_available_files_owned_by_the_user(ap
 async fn each_collection_has_a_workspace_page_and_legacy_links_still_resolve(app: Application) -> laravel::Result<()> {
     let user = User::factory().create().await?;
 
-    for collection in ["files", "snippets", "short-links"] {
+    for collection in ["snippets", "short-links"] {
         app.get(format!("/dashboard/{collection}"))
             .acting_as(&user)
             .await
@@ -100,6 +100,10 @@ async fn each_collection_has_a_workspace_page_and_legacy_links_still_resolve(app
         .acting_as(&user)
         .await
         .assert_redirect_to(laravel::url::to("/dashboard/snippets"));
+    app.get("/dashboard/library?tab=files")
+        .acting_as(&user)
+        .await
+        .assert_redirect_to(laravel::url::to("/dashboard/files"));
 
     Ok(())
 }

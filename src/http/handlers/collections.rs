@@ -1,12 +1,6 @@
 use laravel::inertia::{self, Page, props};
 use laravel::prelude::*;
 
-use crate::config::vault::Vault;
-
-pub async fn files() -> Page {
-    page("files")
-}
-
 pub async fn snippets() -> Page {
     page("snippets")
 }
@@ -31,11 +25,5 @@ pub async fn show(Query(query): Query<LegacyLibrary>) -> Redirect {
 }
 
 fn page(collection: &'static str) -> Page {
-    inertia::render(
-        "Library",
-        props! {
-            collection,
-            max_file_bytes => laravel::config().section::<Vault>().max_file_bytes,
-        },
-    )
+    inertia::render("Library", props! { collection })
 }

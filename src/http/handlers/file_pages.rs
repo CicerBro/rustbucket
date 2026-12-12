@@ -5,9 +5,30 @@ use serde::Serialize;
 
 use super::files;
 use crate::actions::files::FileResource;
+use crate::config::vault::Vault;
 use crate::jobs::file_thumbnail;
-use crate::models::{StoredFile, User};
+use crate::models::{Folder, InstanceSettings, StoredFile, User};
 use crate::support::file_categories::{FileCategory, PreviewKind, supports_inline_image};
+
+#[laravel::query]
+pub struct FileLocation {
+    folder_id: Option<u64>,
+    upload_folder_id: Option<u64>,
+}
+
+pub async fn index(
+    Authenticated(owner): Authenticated<User>,
+    Query(location): Query<FileLocation>,
+) -> laravel::Result<Page> {
+    let folder = match location.folder_id.or(location.upload_folder_id) {
+        Some(id) => Some(Folder::owned_or_fail(&owner, id).await?),
+        None => None,
+    };
+    let zip_enabled = InstanceSettings::load().await?.folder_zip_enabled;
+    let max_file_bytes = laravel::config().section::<Vault>().max_file_bytes;
+
+    Ok(inertia::render("Files", props! { folder, zip_enabled, max_file_bytes }))
+}
 
 #[derive(Serialize)]
 struct ImageSources {

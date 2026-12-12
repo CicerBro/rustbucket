@@ -5,6 +5,12 @@ use laravel::prelude::*;
 
 use crate::models::{Folder, User};
 
+#[laravel::query]
+pub struct FolderFilters {
+    #[validate(max_length(255))]
+    q: Option<String>,
+}
+
 #[laravel::input(fills = Folder)]
 #[validate(authenticated)]
 pub struct FolderName {
@@ -12,15 +18,17 @@ pub struct FolderName {
     pub name: String,
 }
 
-pub async fn index(Authenticated(user): Authenticated<User>) -> laravel::Result<Json<Paginator<Folder>>> {
-    let folders = Folder::query()
-        .filter(Folder::user_id.eq(user.id))
-        .order_by(Folder::name)
-        .order_by(Folder::id)
-        .paginate(50)
-        .await?;
+pub async fn index(
+    Authenticated(user): Authenticated<User>,
+    Query(filters): Query<FolderFilters>,
+) -> laravel::Result<Json<Paginator<Folder>>> {
+    let mut query = Folder::query().filter(Folder::user_id.eq(user.id));
+    if let Some(name) = filters.q {
+        query = query.filter(Folder::name.contains(name));
+    }
+    let folders = query.order_by(Folder::name).order_by(Folder::id).paginate(50).await?;
 
-    Ok(Json(folders))
+    Ok(Json(folders.with_query_string()))
 }
 
 pub async fn store(

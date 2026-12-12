@@ -1,11 +1,11 @@
-import { ArrowUpRight, Check, CloudUpload, Copy, File, RotateCcw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, Check, CloudUpload, Copy, File, FolderOpen, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { ButtonLink } from '@/components/button-link';
-import { FolderSelect, useFolders } from '@/components/library/folder-select';
+import { FileTypeIcon } from '@/components/library/file-type-icon';
 import { Button } from '@/components/ui/button';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldLabel } from '@/components/ui/field';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { ApiError, requestJson } from '@/lib/api';
 import { formatBytes } from '@/lib/format-bytes';
@@ -13,6 +13,10 @@ import { notifyCopied } from '@/lib/toast';
 import { cn } from '@/lib/utils';
 
 const multipartLimit = 63 * 1024 * 1024;
+const visibilityOptions = [
+    { value: 'private', label: 'Private' },
+    { value: 'public', label: 'Public' },
+] as const;
 
 interface StoredFile {
     id: number;
@@ -35,11 +39,15 @@ type UploadState =
 interface Upload {
     id: number;
     source: File;
-    share: boolean;
+    isPublic: boolean;
     folderId: number | null;
     session?: string;
     requested?: { id: string; chunk_size: number; nextChunk: number };
     state: UploadState;
+}
+
+function fileSelectionKey(file: File) {
+    return JSON.stringify([file.name, file.size, file.lastModified, file.type, file.webkitRelativePath]);
 }
 
 function formWithFile(file: Blob, name: string) {
@@ -54,7 +62,7 @@ async function uploadFile(
     requestUrl: string | undefined,
     progress: (value: number) => void,
 ): Promise<StoredFile | null> {
-    const { source, share, folderId } = upload;
+    const { source, isPublic, folderId } = upload;
 
     if (requestUrl) {
         await uploadForRequest(upload, requestUrl, progress);
@@ -71,7 +79,7 @@ async function uploadFile(
 
     if (source.size <= multipartLimit) {
         const form = formWithFile(source, source.name);
-        form.set('is_public', share ? '1' : '0');
+        form.set('is_public', isPublic ? '1' : '0');
         if (folderId !== null) form.set('folder_id', String(folderId));
         return requestJson<StoredFile>('/library/files', { method: 'POST', body: form });
     }
@@ -79,7 +87,7 @@ async function uploadFile(
     async function startSession() {
         const session = await requestJson<UploadSession>('/library/uploads', {
             method: 'POST',
-            body: { name: source.name, size: source.size, is_public: share, folder_id: folderId },
+            body: { name: source.name, size: source.size, is_public: isPublic, folder_id: folderId },
         });
         upload.session = session.id;
         return session;
@@ -151,45 +159,54 @@ export function UploadBox({
     remainingBytes,
     acceptingFiles = true,
     onUploaded,
-    showFilesLink = true,
+    onFinished,
+    onWorkingChange,
+    destination,
+    pageDrop,
+    showFilesLink = !destination,
     guest = false,
     requestUrl,
-    allowFolderSelection = false,
-    initialFolderId,
 }: {
     maxFileBytes: number;
     remainingBytes?: number | null;
     acceptingFiles?: boolean;
     onUploaded?: () => void;
+    onFinished?: () => void;
+    onWorkingChange?: (working: boolean) => void;
+    destination?: { id: number | null; label: string };
+    pageDrop?: { files?: readonly File[]; dragging: boolean };
     showFilesLink?: boolean;
     guest?: boolean;
     requestUrl?: string;
-    allowFolderSelection?: boolean;
-    initialFolderId?: number;
 }) {
+    const dropTitleId = useId();
+    const visibilityId = useId();
     const input = useRef<HTMLInputElement>(null);
     const queue = useRef(Promise.resolve());
     const nextId = useRef(0);
-    const busy = useRef(new Set<number>());
+    const batch = useRef({ ids: new Set<number>(), selection: new Map<string, number>(), uploaded: false });
     const dragDepth = useRef(0);
     const [dragging, setDragging] = useState(false);
-    const [share, setShare] = useState(false);
+    const lastDrop = useRef<readonly File[]>(undefined);
+    const hasPageDrop = pageDrop !== undefined;
+    const droppedFiles = pageDrop?.files;
+    const [isPublic, setIsPublic] = useState(false);
     const guestUpload = guest || Boolean(requestUrl);
-    const selectFolder = allowFolderSelection && !guestUpload;
-    const folders = useFolders(selectFolder);
-    const [chosenFolder, setChosenFolder] = useState<number | null>();
-    const folderId = chosenFolder === undefined ? (initialFolderId ?? null) : chosenFolder;
-    const unavailableFolder =
-        folderId !== null && folders !== undefined && !folders.folders.some((folder) => folder.id === folderId);
-    const folderBlocked = selectFolder && (unavailableFolder || (folderId !== null && folders === undefined));
-    const uploadBlocked = !acceptingFiles || folderBlocked;
+    const keepSelection = destination !== undefined;
+    const folderId = destination?.id ?? null;
     const [uploads, setUploads] = useState<Upload[]>([]);
     const [clipboardStatus, setClipboardStatus] = useState('');
+    const [skippedDuplicates, setSkippedDuplicates] = useState(0);
 
     const run = useCallback(
         (upload: Upload) => {
-            if (busy.current.has(upload.id)) return;
-            busy.current.add(upload.id);
+            const active = batch.current;
+            const selectionKey = fileSelectionKey(upload.source);
+            const selectedId = active.selection.get(selectionKey);
+            if (active.ids.has(upload.id) || (selectedId !== undefined && selectedId !== upload.id)) return;
+            active.ids.add(upload.id);
+            active.selection.set(selectionKey, upload.id);
+            if (active.ids.size === 1) onWorkingChange?.(true);
 
             function setStatus(state: UploadState) {
                 setUploads((items) => items.map((item) => (item.id === upload.id ? { ...upload, state } : item)));
@@ -203,6 +220,7 @@ export function UploadBox({
                         setStatus({ status: 'uploading', progress }),
                     );
                     setStatus({ status: 'complete', file });
+                    active.uploaded = true;
                     onUploaded?.();
                 } catch (error) {
                     const message =
@@ -219,21 +237,38 @@ export function UploadBox({
                                 : undefined,
                     });
                 } finally {
-                    busy.current.delete(upload.id);
+                    active.ids.delete(upload.id);
+                    if (active.ids.size === 0) {
+                        const uploaded = active.uploaded;
+                        if (!keepSelection) active.selection.clear();
+                        active.uploaded = false;
+                        onWorkingChange?.(false);
+                        if (uploaded) onFinished?.();
+                    }
                 }
             });
         },
-        [guest, onUploaded, requestUrl],
+        [guest, keepSelection, onFinished, onUploaded, onWorkingChange, requestUrl],
     );
 
     const enqueue = useCallback(
         (files: FileList | readonly File[]) => {
-            if (uploadBlocked) return;
-            const additions = Array.from(files, (source): Upload => ({
+            if (!acceptingFiles) return;
+            const selection = new Set(batch.current.selection.keys());
+            const unique = Array.from(files).filter((file) => {
+                const key = fileSelectionKey(file);
+                if (selection.has(key)) return false;
+                selection.add(key);
+                return true;
+            });
+            setSkippedDuplicates(files.length - unique.length);
+            if (!unique.length) return;
+
+            const additions = unique.map((source): Upload => ({
                 id: nextId.current++,
                 source,
-                share,
-                folderId: selectFolder ? folderId : null,
+                isPublic,
+                folderId,
                 state:
                     requestUrl && source.size === 0
                         ? { status: 'failed', message: 'Choose a file that has content.', retryable: false }
@@ -250,13 +285,21 @@ export function UploadBox({
             setUploads((items) => [...items, ...additions]);
             additions.filter((upload) => upload.state.status === 'queued').forEach(run);
         },
-        [folderId, maxFileBytes, remainingBytes, requestUrl, run, selectFolder, share, uploadBlocked],
+        [acceptingFiles, folderId, isPublic, maxFileBytes, remainingBytes, requestUrl, run],
     );
+
+    useEffect(() => {
+        if (!droppedFiles || lastDrop.current === droppedFiles) return;
+
+        lastDrop.current = droppedFiles;
+        enqueue(droppedFiles);
+    }, [droppedFiles, enqueue]);
 
     useEffect(() => {
         function paste(event: ClipboardEvent) {
             const files = event.clipboardData?.files;
             if (
+                !acceptingFiles ||
                 !files?.length ||
                 (event.target instanceof HTMLElement &&
                     (event.target.isContentEditable || event.target.closest('input:not([type="file"]), textarea')))
@@ -273,14 +316,16 @@ export function UploadBox({
         }
 
         window.addEventListener('paste', paste);
-        window.addEventListener('dragover', preventFileNavigation);
-        window.addEventListener('drop', preventFileNavigation);
+        if (!hasPageDrop) {
+            window.addEventListener('dragover', preventFileNavigation);
+            window.addEventListener('drop', preventFileNavigation);
+        }
         return () => {
             window.removeEventListener('paste', paste);
             window.removeEventListener('dragover', preventFileNavigation);
             window.removeEventListener('drop', preventFileNavigation);
         };
-    }, [enqueue]);
+    }, [acceptingFiles, enqueue, hasPageDrop]);
 
     async function copyLink(url: string) {
         try {
@@ -294,42 +339,69 @@ export function UploadBox({
 
     return (
         <div className="flex flex-col gap-4">
-            {selectFolder && (
-                <div className="w-full max-w-sm">
-                    <FolderSelect
-                        label="Upload to folder"
-                        result={folders}
-                        value={folderId}
-                        onChange={setChosenFolder}
-                        allowNoFolder
-                        unavailable={unavailableFolder}
-                    />
+            {acceptingFiles && !guestUpload && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    {destination && (
+                        <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
+                                <FolderOpen className="size-4 text-muted-foreground" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0">
+                                <p className="text-xs text-muted-foreground">Destination</p>
+                                <p className="truncate text-sm font-medium" title={destination.label}>
+                                    {destination.label}
+                                </p>
+                            </div>
+                        </div>
+                    )}
+                    <Field orientation="horizontal" className="w-auto">
+                        <FieldLabel htmlFor={visibilityId}>Visibility</FieldLabel>
+                        <Select
+                            items={visibilityOptions}
+                            value={isPublic ? 'public' : 'private'}
+                            onValueChange={(value) => setIsPublic(value === 'public')}
+                        >
+                            <SelectTrigger id={visibilityId}>
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent align="end">
+                                {visibilityOptions.map((option) => (
+                                    <SelectItem key={option.value} value={option.value}>
+                                        {option.label}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                    </Field>
                 </div>
             )}
             {acceptingFiles && (
                 <section
-                    aria-labelledby="drop-title"
+                    aria-labelledby={dropTitleId}
                     className={cn(
-                        'flex min-h-60 flex-col items-center justify-center gap-4 rounded-2xl border border-dashed bg-card px-6 py-10 text-center transition-colors',
-                        dragging && 'border-primary bg-secondary',
+                        'flex flex-col items-center justify-center rounded-2xl border border-dashed bg-card px-6 text-center transition-colors',
+                        destination ? 'min-h-44 gap-3 py-6' : 'min-h-60 gap-4 py-10',
+                        (pageDrop?.dragging ?? dragging) && 'border-primary bg-secondary',
                     )}
                     onDragEnter={(event) => {
-                        if (event.dataTransfer.types.includes('Files')) {
+                        if (!hasPageDrop && event.dataTransfer.types.includes('Files')) {
                             dragDepth.current += 1;
                             setDragging(true);
                         }
                     }}
                     onDragOver={(event) => {
-                        if (event.dataTransfer.types.includes('Files')) {
+                        if (!hasPageDrop && event.dataTransfer.types.includes('Files')) {
                             event.preventDefault();
                             event.dataTransfer.dropEffect = 'copy';
                         }
                     }}
                     onDragLeave={() => {
+                        if (hasPageDrop) return;
                         dragDepth.current = Math.max(0, dragDepth.current - 1);
                         if (dragDepth.current === 0) setDragging(false);
                     }}
                     onDrop={(event) => {
+                        if (hasPageDrop) return;
                         event.preventDefault();
                         dragDepth.current = 0;
                         setDragging(false);
@@ -340,11 +412,14 @@ export function UploadBox({
                         <CloudUpload className="size-5.5" aria-hidden="true" />
                     </div>
                     <div className="flex flex-col gap-1">
-                        <h2 id="drop-title" className="text-xl font-semibold tracking-tight">
-                            Drop files here
+                        <h2
+                            id={dropTitleId}
+                            className={cn('font-semibold tracking-tight', destination ? 'text-base' : 'text-xl')}
+                        >
+                            {pageDrop?.dragging ? 'Release to upload' : 'Drop files here'}
                         </h2>
                         <p className="text-sm text-muted-foreground">
-                            Paste a file anywhere on this page or choose one below.
+                            You can also paste files. Up to {formatBytes(maxFileBytes)} per file.
                         </p>
                     </div>
                     <input
@@ -357,25 +432,24 @@ export function UploadBox({
                             event.currentTarget.value = '';
                         }}
                     />
-                    <Button type="button" disabled={folderBlocked} onClick={() => input.current?.click()} size="lg">
+                    <Button type="button" onClick={() => input.current?.click()} size={destination ? 'default' : 'lg'}>
                         Choose files
                     </Button>
                 </section>
             )}
-            {acceptingFiles && (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    {requestUrl ? (
-                        <p className="text-sm text-muted-foreground">Files go to the recipient for review.</p>
-                    ) : guest ? (
-                        <p className="text-sm text-muted-foreground">Files are sent to an administrator for review.</p>
-                    ) : (
-                        <Field orientation="horizontal" className="w-auto">
-                            <Checkbox id="share-new-uploads" checked={share} onCheckedChange={setShare} />
-                            <FieldLabel htmlFor="share-new-uploads">Create a public share link</FieldLabel>
-                        </Field>
-                    )}
-                    <p className="text-xs text-muted-foreground">Up to {formatBytes(maxFileBytes)} per file</p>
-                </div>
+            {acceptingFiles && guestUpload && (
+                <p className="text-sm text-muted-foreground">
+                    {requestUrl
+                        ? 'Files go to the recipient for review.'
+                        : 'Files are sent to an administrator for review.'}
+                </p>
+            )}
+            {skippedDuplicates > 0 && (
+                <p className="text-sm text-muted-foreground" role="status">
+                    {skippedDuplicates === 1
+                        ? 'Skipped 1 duplicate file.'
+                        : `Skipped ${skippedDuplicates} duplicate files.`}
+                </p>
             )}
             {uploads.length > 0 && (
                 <ul
@@ -389,6 +463,8 @@ export function UploadBox({
                                     className="size-5 shrink-0 text-green-700 dark:text-green-400"
                                     aria-hidden="true"
                                 />
+                            ) : destination ? (
+                                <FileTypeIcon name={upload.source.name} mimeType={upload.source.type} />
                             ) : (
                                 <File className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                             )}
@@ -404,13 +480,13 @@ export function UploadBox({
                                                 {guest
                                                     ? 'Pending review'
                                                     : upload.state.file?.url
-                                                      ? 'Public link ready'
+                                                      ? 'Public'
                                                       : 'Private'}
                                             </span>
                                         ))}
-                                    {upload.state.status === 'queued' && 'Queued'}
+                                    {upload.state.status === 'queued' && `${formatBytes(upload.source.size)} · Queued`}
                                     {upload.state.status === 'uploading' &&
-                                        (requestUrl && upload.state.progress === 99 ? 'Saving file' : 'Uploading')}
+                                        (upload.state.progress === 99 ? 'Saving file' : 'Uploading')}
                                     {upload.state.status === 'failed' && (
                                         <span className="text-destructive">{upload.state.message}</span>
                                     )}
@@ -457,7 +533,7 @@ export function UploadBox({
                                             size="icon-sm"
                                             variant="ghost"
                                             nativeButton={false}
-                                            render={<a href={upload.state.file.url} aria-label="Open share link" />}
+                                            render={<a href={upload.state.file.url} aria-label="Open public link" />}
                                         >
                                             <ArrowUpRight />
                                         </Button>

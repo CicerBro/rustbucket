@@ -5,7 +5,6 @@ import {
     CloudUpload,
     Code,
     Files,
-    Folder,
     Images,
     Inbox,
     Link2,
@@ -29,7 +28,6 @@ const workspace = {
         { href: '/dashboard', label: 'Overview', icon: ChartNoAxesColumn },
         { href: '/dashboard/files', label: 'Files', icon: Files },
         { href: '/dashboard/gallery', label: 'Gallery', icon: Images },
-        { href: '/dashboard/folders', label: 'Folders', icon: Folder },
         { href: '/dashboard/snippets', label: 'Snippets', icon: Code },
         { href: '/dashboard/short-links', label: 'Short links', icon: Link2 },
         { href: '/dashboard/upload-requests', label: 'Guest Uploads', icon: CloudUpload },
@@ -50,7 +48,7 @@ const administration = {
 export default function AppLayout({ children }: { children: ReactNode }) {
     const { props, url } = usePage<AuthProps>();
     const user = props.auth.user;
-    const path = url.split('?')[0];
+    const path = url.split(/[?#]/)[0];
     const groups = user?.is_admin ? [workspace, administration] : [workspace];
     const [signingOut, setSigningOut] = useState(false);
     const [error, setError] = useState('');

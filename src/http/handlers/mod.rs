@@ -6,6 +6,7 @@ pub mod chunk_uploads;
 pub mod collections;
 pub mod dashboard;
 pub mod documentation;
+pub mod file_deletions;
 pub mod file_pages;
 pub mod file_thumbnails;
 pub mod files;

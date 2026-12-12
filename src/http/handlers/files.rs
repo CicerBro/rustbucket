@@ -19,6 +19,8 @@ pub struct FileFilters {
     mime_type: Option<String>,
     category: Option<FileCategory>,
     folder_id: Option<u64>,
+    exclude_folder_id: Option<u64>,
+    unfiled: Option<bool>,
     tag_id: Option<u64>,
     #[default = 30]
     #[validate(min_value(1), max_value(100))]
@@ -57,7 +59,18 @@ pub async fn index(
         query = query.filter(category.condition(StoredFile::mime_type, StoredFile::name));
     }
     if let Some(folder_id) = filters.folder_id {
-        query = query.has_where(StoredFile::folders, Folder::id.eq(folder_id));
+        query = query.has_where(
+            StoredFile::folders,
+            Folder::id.eq(folder_id) & Folder::user_id.eq(owner.id),
+        );
+    } else if filters.unfiled == Some(true) {
+        query = query.doesnt_have_where(StoredFile::folders, Folder::user_id.eq(owner.id));
+    }
+    if let Some(folder_id) = filters.exclude_folder_id {
+        query = query.doesnt_have_where(
+            StoredFile::folders,
+            Folder::id.eq(folder_id) & Folder::user_id.eq(owner.id),
+        );
     }
     if let Some(tag_id) = filters.tag_id {
         query = query.has_where(StoredFile::tags, Tag::id.eq(tag_id));
