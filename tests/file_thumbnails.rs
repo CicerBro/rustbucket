@@ -56,6 +56,97 @@ async fn thumbnails_are_queued_and_accessible_only_to_file_owners(app: Applicati
 }
 
 #[laravel::test]
+async fn console_regenerates_missing_or_all_image_thumbnails(app: Application) -> laravel::Result<()> {
+    let _queue = queue::fake();
+    let vault = storage::fake("vault")?;
+    let owner = User::factory().create().await?;
+    let file = app
+        .post("/api/files")
+        .acting_as(&owner)
+        .attach("file", Attachment::from_data(png(64, 32)?, "landscape.png"))
+        .await
+        .assert_created()
+        .json();
+    let file = StoredFile::find_or_fail(file["id"].as_u64().unwrap()).await?;
+    let path = format!("thumbnails/{}.webp", file.storage_key);
+
+    app.command("app:thumbnails:regenerate")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Thumbnails generated: 1");
+    let thumbnail = vault.get(&path).await?;
+    vault.put(&path, "stale thumbnail").await?;
+
+    app.command("app:thumbnails:regenerate --missing")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Thumbnails generated: 0");
+    vault.assert_contents(&path, "stale thumbnail").await;
+
+    app.command("app:thumbnails:regenerate --all")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Thumbnails generated: 1");
+    assert_eq!(vault.get(&path).await?, thumbnail);
+
+    vault.delete(&format!("files/{}", file.storage_key)).await?;
+    app.command("app:thumbnails:regenerate --all")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Thumbnails generated: 0");
+    assert_eq!(vault.get(&path).await?, thumbnail);
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn heic_uploads_and_regeneration_create_webp_thumbnails(app: Application) -> laravel::Result<()> {
+    let queue = queue::fake();
+    let vault = storage::fake("vault")?;
+    let owner = User::factory().create().await?;
+    let source = include_bytes!("fixtures/landscape.heic").as_slice();
+    let file = app
+        .post("/api/files")
+        .acting_as(&owner)
+        .attach("file", Attachment::from_data(source, "landscape.heic"))
+        .await
+        .assert_created()
+        .assert_json_path("mime_type", "image/heif")
+        .json();
+    let id = file["id"].as_u64().unwrap();
+    queue.assert_pushed_where::<FileThumbnail>(|job| job.file_id == id);
+    FileThumbnail { file_id: id }.handle().await?;
+
+    let file = StoredFile::find_or_fail(id).await?;
+    let path = format!("thumbnails/{}.webp", file.storage_key);
+    let bytes = vault.get(&path).await?;
+    let thumbnail = image::load_from_memory_with_format(&bytes, ImageFormat::WebP).map_err(std::io::Error::other)?;
+    assert_eq!((thumbnail.width(), thumbnail.height()), (512, 256));
+
+    vault.delete(&path).await?;
+    app.command("app:thumbnails:regenerate --missing")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Thumbnails generated: 1");
+    assert_eq!(vault.get(&path).await?, bytes);
+
+    let thumbnail_url = format!("/library/files/{id}/thumbnail");
+    app.get("/dashboard/gallery")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("images.data.0.sources.thumbnail", &thumbnail_url);
+    app.get(thumbnail_url)
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "image/webp");
+
+    Ok(())
+}
+
+#[laravel::test]
 async fn disabling_thumbnails_skips_queued_and_new_uploads(app: Application) -> laravel::Result<()> {
     let queue = queue::fake();
     let vault = storage::fake("vault")?;
@@ -79,6 +170,10 @@ async fn disabling_thumbnails_skips_queued_and_new_uploads(app: Application) -> 
         .await
         .assert_ok();
     FileThumbnail { file_id: id }.handle().await?;
+    app.command("app:thumbnails:regenerate --all")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Thumbnail generation is disabled");
     let file = StoredFile::find_or_fail(id).await?;
     vault
         .assert_missing(&format!("thumbnails/{}.webp", file.storage_key))

@@ -89,6 +89,7 @@ export default function Gallery({ images }: { images: GalleryPage }) {
                                     <div className="aspect-[4/3] overflow-hidden bg-muted/50">
                                         <ImagePreview
                                             sources={image.sources}
+                                            mimeType={image.mime_type}
                                             alt=""
                                             className="size-full object-cover"
                                             preferThumbnail

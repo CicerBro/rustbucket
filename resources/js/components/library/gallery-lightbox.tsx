@@ -393,7 +393,7 @@ function MediaPreview({ file, src }: { file: LightboxMedia; src: string }) {
 
     return (
         <ImagePreview
-            sources={file.sources ?? { original: src, thumbnail: null }}
+            sources={file.sources ?? { original: src, thumbnail: `/library/files/${file.id}/thumbnail` }}
             alt={file.name}
             className="block max-h-[67dvh] max-w-full object-contain"
             priority

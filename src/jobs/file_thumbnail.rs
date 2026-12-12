@@ -1,18 +1,20 @@
 use std::io::Cursor;
 
 use image::codecs::webp::WebPEncoder;
-use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageReader, Limits};
+use image::error::{DecodingError, ImageFormatHint};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageError, ImageReader, Limits};
 use laravel::cache;
 use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
-use laravel::storage::{self, NotFound};
-use tokio::sync::Semaphore;
+use laravel::storage::{self, Bytes, NotFound};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::models::{InstanceSettings, StoredFile};
 
 const MAX_INPUT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_INPUT_DIMENSION: u32 = 4096;
 const MAX_DECODE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_HEIF_CANVAS_PIXELS: u64 = 64 * 1024 * 1024;
 const THUMBNAIL_DIMENSION: u32 = 512;
 static GENERATION_SLOTS: Semaphore = Semaphore::const_new(2);
 
@@ -30,51 +32,32 @@ impl FileThumbnail {
         let Some(file) = StoredFile::find(self.file_id).await? else {
             return Ok(());
         };
-        if file.is_deleting || !supports_thumbnail(&file) {
-            return Ok(());
-        }
-
-        let disk = storage::disk("vault")?;
-        let path = storage_path(&file);
-        if disk.exists(&path).await? {
-            return Ok(());
-        }
-
-        let slot = GENERATION_SLOTS.acquire().await.map_err(std::io::Error::other)?;
-        let source = match disk.get_with_limit(&file.storage_path(), MAX_INPUT_BYTES).await {
-            Ok(source) => source,
-            Err(error) if error.is::<NotFound>() => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        let thumbnail = tokio::task::spawn_blocking(move || {
-            // Keep the slot until the blocking work ends, even if the worker times out...
-            let _slot = slot;
-            render(&source).ok()
-        })
-        .await
-        .map_err(std::io::Error::other)?;
-        let Some(thumbnail) = thumbnail else {
-            return Ok(());
-        };
-
-        file_lock(&file)?
-            .block(2.seconds())
-            .get(async || {
-                let exists = StoredFile::query()
-                    .filter(
-                        StoredFile::id.eq(file.id)
-                            & StoredFile::storage_key.eq(&file.storage_key)
-                            & StoredFile::is_deleting.eq(false),
-                    )
-                    .exists()
-                    .await?;
-                if exists && disk.missing(&path).await? {
-                    disk.put(&path, thumbnail).await?;
-                }
-                Ok(())
-            })
-            .await
+        generate(&file, false).await?;
+        Ok(())
     }
+}
+
+pub(crate) async fn generate(file: &StoredFile, replace_existing: bool) -> laravel::Result<bool> {
+    if file.is_deleting || !supports_thumbnail(file) {
+        return Ok(false);
+    }
+
+    let disk = storage::disk("vault")?;
+    if !replace_existing && disk.exists(&storage_path(file)).await? {
+        return Ok(false);
+    }
+
+    let slot = GENERATION_SLOTS.acquire().await.map_err(std::io::Error::other)?;
+    let source = match disk.get_with_limit(&file.storage_path(), MAX_INPUT_BYTES).await {
+        Ok(source) => source,
+        Err(error) if error.is::<NotFound>() => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let Ok(thumbnail) = encode(source, slot).await? else {
+        return Ok(false);
+    };
+
+    save(file, thumbnail, replace_existing).await
 }
 
 pub(crate) async fn dispatch(file: &StoredFile) {
@@ -103,10 +86,66 @@ pub(crate) fn storage_path(file: &StoredFile) -> String {
 }
 
 pub(crate) fn supports_thumbnail(file: &StoredFile) -> bool {
-    file.size <= MAX_INPUT_BYTES && matches!(file.mime_type.as_str(), "image/jpeg" | "image/png" | "image/webp")
+    file.size <= MAX_INPUT_BYTES
+        && matches!(
+            file.mime_type.as_str(),
+            "image/heic" | "image/heif" | "image/jpeg" | "image/png" | "image/webp"
+        )
+}
+
+async fn save(file: &StoredFile, thumbnail: Vec<u8>, replace_existing: bool) -> laravel::Result<bool> {
+    let disk = storage::disk("vault")?;
+    let path = storage_path(file);
+    file_lock(file)?
+        .block(2.seconds())
+        .get(async || {
+            let exists = StoredFile::query()
+                .filter(
+                    StoredFile::id.eq(file.id)
+                        & StoredFile::storage_key.eq(&file.storage_key)
+                        & StoredFile::is_deleting.eq(false),
+                )
+                .exists()
+                .await?;
+            if !exists || (!replace_existing && disk.exists(&path).await?) {
+                return Ok(false);
+            }
+            disk.put(&path, thumbnail).await?;
+            Ok(true)
+        })
+        .await
+}
+
+async fn encode(source: Bytes, slot: SemaphorePermit<'static>) -> laravel::Result<image::ImageResult<Vec<u8>>> {
+    Ok(tokio::task::spawn_blocking(move || {
+        // Keep the slot until the encoder stops, even if its caller times out.
+        let _slot = slot;
+        render(&source)
+    })
+    .await
+    .map_err(std::io::Error::other)?)
 }
 
 fn render(source: &[u8]) -> image::ImageResult<Vec<u8>> {
+    if source.len() >= 12
+        && matches!(
+            heifer::check_file_type(source),
+            heifer::FileTypeResult::Supported | heifer::FileTypeResult::MayBe
+        )
+    {
+        let decode = heifer::Options::new()
+            .with_max_threads(1)
+            .with_max_pixels(MAX_DECODE_BYTES / 4)
+            .with_fallback_to_coded_color(true);
+        let options = heifer::PreviewOptions::new(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION)
+            .with_decode_options(decode)
+            .with_max_canvas_pixels(MAX_HEIF_CANVAS_PIXELS);
+        let preview = heifer::decode_preview_rgba8(source, &options)
+            .map_err(|error| ImageError::Decoding(DecodingError::new(ImageFormatHint::Name("HEIF".into()), error)))?;
+
+        return encode_webp(&preview.data, preview.width, preview.height);
+    }
+
     let mut reader = ImageReader::new(Cursor::new(source)).with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_INPUT_DIMENSION);
@@ -121,14 +160,11 @@ fn render(source: &[u8]) -> image::ImageResult<Vec<u8>> {
     let mut resized = image.thumbnail(THUMBNAIL_DIMENSION, THUMBNAIL_DIMENSION);
     resized.apply_orientation(orientation);
     let resized = resized.into_rgba8();
+    encode_webp(resized.as_raw(), resized.width(), resized.height())
+}
 
+fn encode_webp(pixels: &[u8], width: u32, height: u32) -> image::ImageResult<Vec<u8>> {
     let mut encoded = Vec::new();
-    WebPEncoder::new_lossless(&mut encoded).encode(
-        resized.as_raw(),
-        resized.width(),
-        resized.height(),
-        ExtendedColorType::Rgba8,
-    )?;
-
+    WebPEncoder::new_lossless(&mut encoded).encode(pixels, width, height, ExtendedColorType::Rgba8)?;
     Ok(encoded)
 }

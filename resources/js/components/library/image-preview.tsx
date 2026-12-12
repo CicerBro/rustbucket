@@ -5,19 +5,23 @@ export type ImageSources = { thumbnail: string | null; original: string | null }
 
 export function ImagePreview({
     sources,
+    mimeType = '',
     alt,
     className,
     preferThumbnail = false,
     priority = false,
 }: {
     sources: ImageSources;
+    mimeType?: string;
     alt: string;
     className: string;
     preferThumbnail?: boolean;
     priority?: boolean;
 }) {
     const [failures, setFailures] = useState<string[]>([]);
-    const candidates = preferThumbnail ? [sources.thumbnail, sources.original] : [sources.original, sources.thumbnail];
+    const heif = /^image\/hei[cf](?:-sequence)?$/.test(mimeType);
+    const original = preferThumbnail && heif ? null : sources.original;
+    const candidates = preferThumbnail ? [sources.thumbnail, original] : [original, sources.thumbnail];
     const source = candidates.find((candidate) => candidate !== null && !failures.includes(candidate));
 
     if (!source) {

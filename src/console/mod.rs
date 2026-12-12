@@ -1,6 +1,7 @@
 #[cfg(feature = "container")]
 mod container;
 mod create_user;
+mod regenerate_thumbnails;
 
 use laravel::schedule::{self, Schedule};
 

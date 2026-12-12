@@ -67,6 +67,8 @@ pub(crate) fn supports_inline_image(mime_type: &str) -> bool {
         "image/avif"
             | "image/bmp"
             | "image/gif"
+            | "image/heic"
+            | "image/heif"
             | "image/jpeg"
             | "image/png"
             | "image/webp"
