@@ -42,15 +42,47 @@
         .snippet-meta .action { min-block-size: 2rem; padding: .2rem .55rem; }
         .copy-status { font-size: .875rem; }
         .copy-url { width: 100%; margin-block-start: .65rem; padding: .4rem .6rem; border: 1px solid var(--border); border-radius: .45rem; color: var(--text); background: var(--panel); font: inherit; }
+        .snippet-frame { position: relative; --snippet-inline-padding: clamp(.8rem, 2vw, 1.5rem); }
+        .snippet-controls {
+            position: absolute;
+            inset: 1px;
+            display: flex;
+            justify-content: flex-end;
+            align-items: flex-start;
+            overflow: hidden;
+            scrollbar-gutter: stable;
+            padding: .75rem var(--snippet-inline-padding) 0;
+            pointer-events: none;
+        }
+        .snippet-copy {
+            display: grid;
+            place-items: center;
+            inline-size: 2rem;
+            block-size: 2rem;
+            padding: 0;
+            border: 0;
+            border-radius: .375rem;
+            background: transparent;
+            color: var(--muted);
+            cursor: pointer;
+            pointer-events: auto;
+        }
+        .snippet-copy[hidden] { display: none; }
+        .snippet-copy:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+        .snippet-copy:focus-visible { outline-color: var(--muted); outline-offset: 1px; }
+        @media (hover: hover) {
+            .snippet-frame:not(:hover):not(:focus-within) .snippet-copy { opacity: 0; pointer-events: none; }
+        }
         .snippet {
             max-block-size: min(74vh, 65rem);
             margin: 0;
             overflow: auto;
+            scrollbar-gutter: stable;
             color: var(--syntax-fg);
             background: var(--syntax-bg);
             border: 1px solid var(--border);
             border-radius: .75rem;
-            padding: 1rem clamp(.8rem, 2vw, 1.5rem);
+            padding: 1rem var(--snippet-inline-padding);
             tab-size: 4;
             font-size: .9rem;
             line-height: 1.7;
