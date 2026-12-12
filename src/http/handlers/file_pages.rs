@@ -39,7 +39,7 @@ struct ImageSources {
 impl ImageSources {
     fn for_file(file: &StoredFile) -> Self {
         Self {
-            thumbnail: file_thumbnail::supports_thumbnail(file)
+            thumbnail: (file_thumbnail::supports_thumbnail(file) || file_thumbnail::accepts_browser_thumbnail(file))
                 .then(|| format!("/library/files/{}/thumbnail", file.id)),
             original: supports_inline_image(&file.mime_type).then(|| format!("/library/files/{}/preview", file.id)),
         }
@@ -47,7 +47,7 @@ impl ImageSources {
 }
 
 #[derive(Serialize)]
-struct GalleryImage {
+struct GalleryItem {
     id: u64,
     name: String,
     size: u64,
@@ -59,7 +59,7 @@ struct GalleryImage {
     sources: ImageSources,
 }
 
-impl From<StoredFile> for GalleryImage {
+impl From<StoredFile> for GalleryItem {
     fn from(file: StoredFile) -> Self {
         Self {
             sources: ImageSources::for_file(&file),
@@ -76,15 +76,19 @@ impl From<StoredFile> for GalleryImage {
 }
 
 pub async fn gallery(Authenticated(owner): Authenticated<User>) -> laravel::Result<Page> {
-    let images = StoredFile::query()
+    let media = StoredFile::query()
         .filter(StoredFile::user_id.eq(owner.id) & StoredFile::is_deleting.eq(false))
-        .filter(FileCategory::Images.condition(StoredFile::mime_type, StoredFile::name))
+        .filter(
+            FileCategory::Images.condition(StoredFile::mime_type, StoredFile::name)
+                | FileCategory::Video.condition(StoredFile::mime_type, StoredFile::name),
+        )
         .order_by(StoredFile::id.desc())
         .paginate(24)
         .await?
-        .map(GalleryImage::from);
+        .map(GalleryItem::from);
+    let max_file_bytes = laravel::config().section::<Vault>().max_file_bytes;
 
-    Ok(inertia::render("Gallery", props! { images }))
+    Ok(inertia::render("Gallery", props! { media, max_file_bytes }))
 }
 
 pub async fn show(Authenticated(owner): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Page> {

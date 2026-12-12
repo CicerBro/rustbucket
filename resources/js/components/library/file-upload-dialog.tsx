@@ -3,7 +3,14 @@ import { CloudUpload } from 'lucide-react';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogHeader,
+    DialogTitle,
+    DialogTrigger,
+} from '@/components/ui/dialog';
 import { UploadBox } from '@/components/upload-box';
 
 function subscribeToHash(callback: () => void) {
@@ -117,10 +124,16 @@ export function FileUploadDialog({
             <DialogContent
                 ref={popup}
                 showCloseButton={!uploading}
-                className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
+                className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] grid-cols-1 overflow-y-auto sm:max-w-3xl"
             >
                 <DialogHeader>
-                    <DialogTitle>Upload files</DialogTitle>
+                    <DialogTitle className="flex items-center gap-2">
+                        <CloudUpload className="size-5 text-primary-text" aria-hidden="true" />
+                        Upload files
+                    </DialogTitle>
+                    <DialogDescription className="sr-only">
+                        Choose files or paste them from your clipboard.
+                    </DialogDescription>
                 </DialogHeader>
                 <UploadBox
                     destination={destination}

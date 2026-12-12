@@ -13,9 +13,13 @@ export class ApiError extends Error {
 interface RequestOptions {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
+    signal?: AbortSignal;
 }
 
-export async function requestJson<T = void>(path: string, { method = 'GET', body }: RequestOptions = {}): Promise<T> {
+export async function requestJson<T = void>(
+    path: string,
+    { method = 'GET', body, signal }: RequestOptions = {},
+): Promise<T> {
     const headers = new Headers({ Accept: 'application/json' });
     const csrf = document.cookie.split('; ').find((cookie) => cookie.startsWith('XSRF-TOKEN='));
     if (method !== 'GET' && csrf) {
@@ -31,6 +35,7 @@ export async function requestJson<T = void>(path: string, { method = 'GET', body
         method,
         headers,
         credentials: 'same-origin',
+        signal,
         body: formData ? body : JSON.stringify(body),
     });
 

@@ -1,16 +1,21 @@
-import { ArrowUpRight, Check, CloudUpload, Copy, File, FolderOpen, RotateCcw } from 'lucide-react';
+import { usePage } from '@inertiajs/react';
+import { ArrowUpRight, Check, CloudUpload, Copy, FilePlus2, FolderOpen, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { ButtonLink } from '@/components/button-link';
 import { FileTypeIcon } from '@/components/library/file-type-icon';
+import type { PreviewKind } from '@/components/library/items';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Field, FieldLabel } from '@/components/ui/field';
+import { Progress } from '@/components/ui/progress';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { ApiError, requestJson } from '@/lib/api';
 import { formatBytes } from '@/lib/format-bytes';
 import { notifyCopied } from '@/lib/toast';
 import { cn } from '@/lib/utils';
+import { captureVideoThumbnail, storeVideoThumbnail } from '@/lib/video-thumbnail';
 
 const multipartLimit = 63 * 1024 * 1024;
 const visibilityOptions = [
@@ -21,6 +26,7 @@ const visibilityOptions = [
 interface StoredFile {
     id: number;
     url: string | null;
+    preview_kind: PreviewKind | null;
 }
 
 interface UploadSession {
@@ -54,6 +60,17 @@ function formWithFile(file: Blob, name: string) {
     const form = new FormData();
     form.set('file', file, name);
     return form;
+}
+
+async function saveVideoThumbnail(file: StoredFile, source: File) {
+    try {
+        const thumbnail = await captureVideoThumbnail(source);
+        if (!thumbnail) return;
+
+        await storeVideoThumbnail(`/library/files/${file.id}/thumbnail`, thumbnail);
+    } catch {
+        // The video upload is already complete and can be used without its thumbnail.
+    }
 }
 
 async function uploadFile(
@@ -179,6 +196,7 @@ export function UploadBox({
     guest?: boolean;
     requestUrl?: string;
 }) {
+    const { thumbnails_enabled: thumbnailsEnabled } = usePage<{ thumbnails_enabled: boolean }>().props;
     const dropTitleId = useId();
     const visibilityId = useId();
     const input = useRef<HTMLInputElement>(null);
@@ -189,6 +207,7 @@ export function UploadBox({
     const [dragging, setDragging] = useState(false);
     const lastDrop = useRef<readonly File[]>(undefined);
     const hasPageDrop = pageDrop !== undefined;
+    const isDragging = pageDrop?.dragging ?? dragging;
     const droppedFiles = pageDrop?.files;
     const [isPublic, setIsPublic] = useState(false);
     const guestUpload = guest || Boolean(requestUrl);
@@ -219,6 +238,9 @@ export function UploadBox({
                     const file = await uploadFile(upload, guest, requestUrl, (progress) =>
                         setStatus({ status: 'uploading', progress }),
                     );
+                    if (thumbnailsEnabled && file?.preview_kind === 'video') {
+                        await saveVideoThumbnail(file, upload.source);
+                    }
                     setStatus({ status: 'complete', file });
                     active.uploaded = true;
                     onUploaded?.();
@@ -248,7 +270,7 @@ export function UploadBox({
                 }
             });
         },
-        [guest, keepSelection, onFinished, onUploaded, onWorkingChange, requestUrl],
+        [guest, keepSelection, onFinished, onUploaded, onWorkingChange, requestUrl, thumbnailsEnabled],
     );
 
     const enqueue = useCallback(
@@ -338,7 +360,7 @@ export function UploadBox({
     }
 
     return (
-        <div className="flex flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4">
             {acceptingFiles && !guestUpload && (
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     {destination && (
@@ -381,7 +403,7 @@ export function UploadBox({
                     className={cn(
                         'flex flex-col items-center justify-center rounded-2xl border border-dashed bg-card px-6 text-center transition-colors',
                         destination ? 'min-h-44 gap-3 py-6' : 'min-h-60 gap-4 py-10',
-                        (pageDrop?.dragging ?? dragging) && 'border-primary bg-secondary',
+                        isDragging && 'border-primary bg-primary/8',
                     )}
                     onDragEnter={(event) => {
                         if (!hasPageDrop && event.dataTransfer.types.includes('Files')) {
@@ -408,7 +430,7 @@ export function UploadBox({
                         if (event.dataTransfer.files.length) enqueue(event.dataTransfer.files);
                     }}
                 >
-                    <div className="grid size-12 place-items-center rounded-xl bg-secondary text-secondary-foreground">
+                    <div className="grid size-12 place-items-center rounded-xl border border-primary/15 bg-primary/8 text-foreground">
                         <CloudUpload className="size-5.5" aria-hidden="true" />
                     </div>
                     <div className="flex flex-col gap-1">
@@ -416,7 +438,7 @@ export function UploadBox({
                             id={dropTitleId}
                             className={cn('font-semibold tracking-tight', destination ? 'text-base' : 'text-xl')}
                         >
-                            {pageDrop?.dragging ? 'Release to upload' : 'Drop files here'}
+                            {isDragging ? 'Release to upload' : 'Drop files here'}
                         </h2>
                         <p className="text-sm text-muted-foreground">
                             You can also paste files. Up to {formatBytes(maxFileBytes)} per file.
@@ -433,6 +455,7 @@ export function UploadBox({
                         }}
                     />
                     <Button type="button" onClick={() => input.current?.click()} size={destination ? 'default' : 'lg'}>
+                        <FilePlus2 data-icon="inline-start" />
                         Choose files
                     </Button>
                 </section>
@@ -458,22 +481,15 @@ export function UploadBox({
                 >
                     {uploads.map((upload) => (
                         <li key={upload.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-                            {requestUrl && upload.state.status === 'complete' ? (
-                                <Check
-                                    className="size-5 shrink-0 text-green-700 dark:text-green-400"
-                                    aria-hidden="true"
-                                />
-                            ) : destination ? (
-                                <FileTypeIcon name={upload.source.name} mimeType={upload.source.type} />
-                            ) : (
-                                <File className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                            )}
+                            <FileTypeIcon name={upload.source.name} mimeType={upload.source.type} />
                             <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-medium">{upload.source.name}</p>
+                                <p className="text-sm font-medium wrap-anywhere">{upload.source.name}</p>
                                 <div className="text-xs text-muted-foreground" role="status">
                                     {upload.state.status === 'complete' &&
                                         (requestUrl ? (
-                                            <span className="text-green-700 dark:text-green-400">Received</span>
+                                            <Badge>
+                                                <Check data-icon="inline-start" /> Received
+                                            </Badge>
                                         ) : (
                                             <span>
                                                 {formatBytes(upload.source.size)} ·{' '}
@@ -492,10 +508,9 @@ export function UploadBox({
                                     )}
                                 </div>
                                 {upload.state.status === 'uploading' && upload.state.progress !== undefined && (
-                                    <progress
-                                        className="mt-1 h-2 w-full accent-primary"
+                                    <Progress
+                                        className="mt-1"
                                         value={upload.state.progress}
-                                        max={100}
                                         aria-label={`Upload progress for ${upload.source.name}`}
                                     />
                                 )}
@@ -539,7 +554,7 @@ export function UploadBox({
                                         </Button>
                                     </div>
                                 ) : (
-                                    <Check className="size-4 text-primary" aria-label="Upload complete" />
+                                    <Check className="size-4 text-primary-text" aria-label="Upload complete" />
                                 ))}
                         </li>
                     ))}

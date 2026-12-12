@@ -7,9 +7,11 @@ use laravel::cache;
 use laravel::prelude::*;
 use laravel::queue::{Queueable, job};
 use laravel::storage::{self, Bytes, NotFound};
+use laravel::validation::invalid;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 use crate::models::{InstanceSettings, StoredFile};
+use crate::support::file_categories::PreviewKind;
 
 const MAX_INPUT_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_INPUT_DIMENSION: u32 = 4096;
@@ -91,6 +93,20 @@ pub(crate) fn supports_thumbnail(file: &StoredFile) -> bool {
             file.mime_type.as_str(),
             "image/heic" | "image/heif" | "image/jpeg" | "image/png" | "image/webp"
         )
+}
+
+pub(crate) fn accepts_browser_thumbnail(file: &StoredFile) -> bool {
+    PreviewKind::for_mime_type(&file.mime_type) == Some(PreviewKind::Video)
+}
+
+pub(crate) async fn store_browser_thumbnail(file: &StoredFile, source: Vec<u8>) -> laravel::Result<()> {
+    let slot = GENERATION_SLOTS.acquire().await.map_err(std::io::Error::other)?;
+    let Ok(thumbnail) = encode(source.into(), slot).await? else {
+        invalid!(file => "The thumbnail could not be decoded.");
+    };
+
+    save(file, thumbnail, false).await?;
+    Ok(())
 }
 
 async fn save(file: &StoredFile, thumbnail: Vec<u8>, replace_existing: bool) -> laravel::Result<bool> {

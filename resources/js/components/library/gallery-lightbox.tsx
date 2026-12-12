@@ -2,6 +2,7 @@ import {
     CheckIcon,
     ChevronLeftIcon,
     ChevronRightIcon,
+    CircleAlertIcon,
     DownloadIcon,
     ExternalLinkIcon,
     InfoIcon,
@@ -11,16 +12,27 @@ import {
     XIcon,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import {
+    lazy,
+    Suspense,
+    useEffect,
+    useRef,
+    useState,
+    type KeyboardEvent,
+    type ReactElement,
+    type RefObject,
+} from 'react';
 
 import { DeleteItem } from '@/components/library/delete-item';
-import { ImagePreview, type ImageSources } from '@/components/library/image-preview';
+import { FileTypeIcon } from '@/components/library/file-type-icon';
+import { ImagePreview, isHeif, type ImageSources } from '@/components/library/image-preview';
 import type { PreviewFile, PreviewKind } from '@/components/library/items';
+import { VisibilityBadge } from '@/components/library/visibility-badge';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
-import { DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatBytes } from '@/lib/format-bytes';
 import { notifyCopied } from '@/lib/toast';
 
@@ -31,6 +43,7 @@ export type LightboxMedia = PreviewFile & {
 
 const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const PdfPreview = lazy(() => import('./pdf-preview'));
+const VideoPreview = lazy(() => import('./video-preview'));
 
 export function MediaLightbox({
     file,
@@ -38,12 +51,14 @@ export function MediaLightbox({
     onNext,
     onDeleted,
     finalFocus,
+    onFirstVideoFrame,
 }: {
     file: LightboxMedia | undefined;
     onPrevious?: () => void;
     onNext?: () => void;
     onDeleted: () => void;
     finalFocus?: () => HTMLElement | true | null;
+    onFirstVideoFrame?: (video: HTMLVideoElement) => void;
 }) {
     const close = useRef<HTMLButtonElement>(null);
 
@@ -52,8 +67,7 @@ export function MediaLightbox({
             showCloseButton={false}
             initialFocus={close}
             finalFocus={finalFocus}
-            backdropClassName="bg-black/75 supports-backdrop-filter:backdrop-blur-none"
-            className="flex h-auto max-h-[82dvh] w-fit max-w-[calc(100vw-2rem)] min-w-[min(18rem,calc(100vw-2rem))] flex-col gap-0 overflow-hidden bg-background p-0 sm:max-w-[min(84vw,74rem)]"
+            className="flex max-h-[88dvh] w-fit max-w-[calc(100vw-2rem)] min-w-[min(20rem,100vw-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-[min(90vw,74rem)]"
         >
             {file && (
                 <LightboxContent
@@ -62,9 +76,19 @@ export function MediaLightbox({
                     onPrevious={onPrevious}
                     onNext={onNext}
                     onDeleted={onDeleted}
+                    onFirstVideoFrame={onFirstVideoFrame}
                 />
             )}
         </DialogContent>
+    );
+}
+
+function ActionTooltip({ label, children }: { label: string; children: ReactElement }) {
+    return (
+        <Tooltip>
+            <TooltipTrigger render={children} />
+            <TooltipContent side="bottom">{label}</TooltipContent>
+        </Tooltip>
     );
 }
 
@@ -74,12 +98,14 @@ function LightboxContent({
     onPrevious,
     onNext,
     onDeleted,
+    onFirstVideoFrame,
 }: {
     file: LightboxMedia;
     closeRef: RefObject<HTMLButtonElement | null>;
     onPrevious?: () => void;
     onNext?: () => void;
     onDeleted: () => void;
+    onFirstVideoFrame?: (video: HTMLVideoElement) => void;
 }) {
     const [panel, setPanel] = useState<'info' | 'qr' | 'link' | null>(null);
     const [copyResult, setCopyResult] = useState<{ id: number; copied: boolean }>();
@@ -87,7 +113,10 @@ function LightboxContent({
     const detailsHref = `/dashboard/files/${file.id}`;
     const fileLink = file.url ?? new URL(detailsHref, window.location.origin).href;
     const previewHref = `/library/files/${file.id}/preview`;
-    const newTabHref = file.sources ? (file.sources.original ?? file.sources.thumbnail ?? detailsHref) : previewHref;
+    const imageHref = isHeif(file.mime_type)
+        ? detailsHref
+        : (file.sources?.original ?? file.sources?.thumbnail ?? previewHref);
+    const newTabHref = file.preview_kind === 'image' ? imageHref : previewHref;
     const mediaLabel = file.preview_kind === 'pdf' ? 'PDF' : file.preview_kind;
     const copied = copyResult?.id === file.id && copyResult.copied;
 
@@ -115,7 +144,8 @@ function LightboxContent({
     function handleArrow(event: KeyboardEvent<HTMLDivElement>) {
         if (
             confirming ||
-            event.target instanceof HTMLMediaElement ||
+            event.defaultPrevented ||
+            (event.target instanceof Element && event.target.closest('audio, video, [data-slot="video-preview"]')) ||
             event.altKey ||
             event.ctrlKey ||
             event.metaKey ||
@@ -130,80 +160,86 @@ function LightboxContent({
 
     return (
         <div className="flex min-h-0 flex-col" onKeyDown={handleArrow}>
-            <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-card px-2 py-2 sm:px-3">
-                <div className="flex min-w-0 flex-1 basis-full items-center gap-2 px-2 sm:basis-0 sm:px-0">
+            <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-card p-2.5 sm:px-4">
+                <div className="flex min-w-0 flex-1 basis-full items-center gap-2 sm:basis-0">
+                    <FileTypeIcon name={file.name} mimeType={file.mime_type} />
                     <DialogTitle className="min-w-0 truncate" title={file.name}>
                         {file.name}
                     </DialogTitle>
-                    <Badge variant="outline">{file.is_public ? 'Public' : 'Private'}</Badge>
+                    <DialogDescription className="sr-only">Preview of {file.name}</DialogDescription>
+                    <VisibilityBadge isPublic={file.is_public} />
                 </div>
                 <div role="group" aria-label="File actions" className="flex max-w-full flex-wrap gap-0.5 sm:gap-1">
-                    <a
-                        href={`/library/files/${file.id}/download`}
-                        aria-label={`Download ${mediaLabel}`}
-                        title="Download"
-                        className={buttonVariants({ variant: 'ghost', size: 'icon' })}
-                    >
-                        <DownloadIcon aria-hidden="true" />
-                    </a>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="File information"
-                        aria-pressed={panel === 'info'}
-                        title="File information"
-                        className="aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
-                        onClick={() => togglePanel('info')}
-                    >
-                        <InfoIcon aria-hidden="true" />
-                    </Button>
-                    <a
-                        href={newTabHref}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={`Open ${mediaLabel} in new tab`}
-                        title="Open in new tab"
-                        className={buttonVariants({ variant: 'ghost', size: 'icon' })}
-                    >
-                        <ExternalLinkIcon aria-hidden="true" />
-                    </a>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Copy ${mediaLabel} link`}
-                        title={copied ? 'Copied to clipboard' : 'Copy link'}
-                        onClick={() => void copyLink()}
-                    >
-                        {copied ? <CheckIcon aria-hidden="true" /> : <LinkIcon aria-hidden="true" />}
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="Show QR code"
-                        aria-pressed={panel === 'qr'}
-                        title="QR code"
-                        className="aria-pressed:bg-secondary aria-pressed:text-secondary-foreground"
-                        onClick={() => togglePanel('qr')}
-                    >
-                        <QrCodeIcon aria-hidden="true" />
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Delete ${mediaLabel}`}
-                        title="Delete"
-                        className="hover:text-destructive"
-                        onClick={() => setConfirming(true)}
-                    >
-                        <Trash2Icon aria-hidden="true" />
-                    </Button>
-                    <DialogClose
-                        aria-label="Close preview"
-                        title="Close"
-                        render={<Button ref={closeRef} variant="ghost" size="icon" />}
-                    >
-                        <XIcon aria-hidden="true" />
-                    </DialogClose>
+                    <ActionTooltip label="Download">
+                        <a
+                            href={`/library/files/${file.id}/download`}
+                            aria-label={`Download ${mediaLabel}`}
+                            className={buttonVariants({ variant: 'ghost', size: 'icon' })}
+                        >
+                            <DownloadIcon aria-hidden="true" />
+                        </a>
+                    </ActionTooltip>
+                    <ActionTooltip label="File information">
+                        <Button
+                            variant={panel === 'info' ? 'default' : 'ghost'}
+                            size="icon"
+                            aria-label="File information"
+                            aria-pressed={panel === 'info'}
+                            onClick={() => togglePanel('info')}
+                        >
+                            <InfoIcon aria-hidden="true" />
+                        </Button>
+                    </ActionTooltip>
+                    <ActionTooltip label="Open in new tab">
+                        <a
+                            href={newTabHref}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Open ${mediaLabel} in new tab`}
+                            className={buttonVariants({ variant: 'ghost', size: 'icon' })}
+                        >
+                            <ExternalLinkIcon aria-hidden="true" />
+                        </a>
+                    </ActionTooltip>
+                    <ActionTooltip label={copied ? 'Copied to clipboard' : 'Copy link'}>
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Copy ${mediaLabel} link`}
+                            onClick={() => void copyLink()}
+                        >
+                            {copied ? <CheckIcon aria-hidden="true" /> : <LinkIcon aria-hidden="true" />}
+                        </Button>
+                    </ActionTooltip>
+                    <ActionTooltip label="QR code">
+                        <Button
+                            variant={panel === 'qr' ? 'default' : 'ghost'}
+                            size="icon"
+                            aria-label="Show QR code"
+                            aria-pressed={panel === 'qr'}
+                            onClick={() => togglePanel('qr')}
+                        >
+                            <QrCodeIcon aria-hidden="true" />
+                        </Button>
+                    </ActionTooltip>
+                    <ActionTooltip label="Delete">
+                        <Button
+                            variant="destructive"
+                            size="icon"
+                            aria-label={`Delete ${mediaLabel}`}
+                            onClick={() => setConfirming(true)}
+                        >
+                            <Trash2Icon aria-hidden="true" />
+                        </Button>
+                    </ActionTooltip>
+                    <ActionTooltip label="Close">
+                        <DialogClose
+                            aria-label="Close preview"
+                            render={<Button ref={closeRef} variant="ghost" size="icon" />}
+                        >
+                            <XIcon aria-hidden="true" />
+                        </DialogClose>
+                    </ActionTooltip>
                     <span role="status" className="sr-only">
                         {copied ? 'Copied to clipboard.' : ''}
                     </span>
@@ -211,32 +247,32 @@ function LightboxContent({
             </header>
 
             <div className="min-h-0 min-w-0 overflow-auto overscroll-contain">
-                <div className="relative flex min-w-0 justify-center">
-                    <MediaPreview key={file.id} file={file} src={previewHref} />
+                <div className="relative flex min-w-0 justify-center bg-muted/40">
+                    <MediaPreview key={file.id} file={file} src={previewHref} onFirstVideoFrame={onFirstVideoFrame} />
                     {(onPrevious || onNext) && (
                         <>
                             <Button
                                 type="button"
-                                variant="outline"
+                                variant="secondary"
                                 size="icon"
                                 aria-label="Previous file"
                                 title="Previous file"
                                 disabled={!onPrevious}
                                 focusableWhenDisabled
-                                className="absolute start-2 top-1/2 -translate-y-1/2 bg-card sm:start-4"
+                                className="absolute start-2 top-1/2 -translate-y-1/2 sm:start-4"
                                 onClick={onPrevious}
                             >
                                 <ChevronLeftIcon aria-hidden="true" />
                             </Button>
                             <Button
                                 type="button"
-                                variant="outline"
+                                variant="secondary"
                                 size="icon"
                                 aria-label="Next file"
                                 title="Next file"
                                 disabled={!onNext}
                                 focusableWhenDisabled
-                                className="absolute end-2 top-1/2 -translate-y-1/2 bg-card sm:end-4"
+                                className="absolute end-2 top-1/2 -translate-y-1/2 sm:end-4"
                                 onClick={onNext}
                             >
                                 <ChevronRightIcon aria-hidden="true" />
@@ -272,7 +308,8 @@ function LightboxContent({
                             <>
                                 <h2 className="font-heading font-medium">{panel === 'qr' ? 'QR code' : 'File link'}</h2>
                                 {copyResult?.id === file.id && !copyResult.copied && (
-                                    <Alert variant="destructive">
+                                    <Alert variant="destructive" role="alert">
+                                        <CircleAlertIcon />
                                         <AlertDescription>
                                             Could not copy. You can select the link below.
                                         </AlertDescription>
@@ -291,7 +328,7 @@ function LightboxContent({
                                     href={fileLink}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="text-sm break-all text-primary underline-offset-3 hover:underline"
+                                    className="text-sm break-all text-primary-text underline-offset-3 hover:underline"
                                 >
                                     {fileLink}
                                 </a>
@@ -319,23 +356,28 @@ function LightboxContent({
     );
 }
 
-function MediaPreview({ file, src }: { file: LightboxMedia; src: string }) {
-    const player = useRef<HTMLMediaElement | null>(null);
+function MediaPreview({
+    file,
+    src,
+    onFirstVideoFrame,
+}: {
+    file: LightboxMedia;
+    src: string;
+    onFirstVideoFrame?: (video: HTMLVideoElement) => void;
+}) {
+    const audio = useRef<HTMLAudioElement>(null);
     const [failed, setFailed] = useState(false);
 
     useEffect(() => {
-        const element = player.current;
+        const element = audio.current;
         return () => element?.pause();
     }, []);
-
-    function registerPlayer(element: HTMLMediaElement | null) {
-        player.current = element;
-    }
 
     if (failed) {
         return (
             <div className="p-4">
-                <Alert>
+                <Alert role="alert">
+                    <CircleAlertIcon />
                     <AlertDescription>
                         This file could not be played in your browser. Use Download to open it in a media player.
                     </AlertDescription>
@@ -346,18 +388,23 @@ function MediaPreview({ file, src }: { file: LightboxMedia; src: string }) {
 
     if (file.preview_kind === 'video') {
         return (
-            <video
-                ref={registerPlayer}
-                src={src}
-                aria-label={file.name}
-                controls
-                playsInline
-                preload="metadata"
-                width={960}
-                height={540}
-                onError={() => setFailed(true)}
-                className="block h-auto max-h-[62dvh] w-[min(74vw,56rem)] max-w-full bg-black object-contain"
-            />
+            <Suspense
+                fallback={
+                    <div
+                        role="status"
+                        className="flex aspect-video max-h-[58dvh] w-[min(100vw-2rem,56rem)] items-center justify-center gap-2 px-4 text-muted-foreground"
+                    >
+                        <Spinner aria-hidden="true" /> Loading video player…
+                    </div>
+                }
+            >
+                <VideoPreview
+                    src={src}
+                    name={file.name}
+                    onError={() => setFailed(true)}
+                    onFirstFrame={onFirstVideoFrame}
+                />
+            </Suspense>
         );
     }
 
@@ -365,7 +412,7 @@ function MediaPreview({ file, src }: { file: LightboxMedia; src: string }) {
         return (
             <div className="w-[min(74vw,28rem)] max-w-full p-3">
                 <audio
-                    ref={registerPlayer}
+                    ref={audio}
                     src={src}
                     aria-label={file.name}
                     controls
@@ -394,6 +441,7 @@ function MediaPreview({ file, src }: { file: LightboxMedia; src: string }) {
     return (
         <ImagePreview
             sources={file.sources ?? { original: src, thumbnail: `/library/files/${file.id}/thumbnail` }}
+            mimeType={file.mime_type}
             alt={file.name}
             className="block max-h-[67dvh] max-w-full object-contain"
             priority

@@ -1,10 +1,7 @@
-import { Menu } from '@base-ui/react/menu';
 import { Head, Link, router } from '@inertiajs/react';
 import {
-    ChevronRight,
     Copy,
     Download,
-    Ellipsis,
     File as FileIcon,
     Folder as FolderIcon,
     FolderPlus,
@@ -17,30 +14,41 @@ import {
     Trash2,
     X,
 } from 'lucide-react';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
 
+import { setFileDragPreview } from '@/components/library/file-drag-preview';
 import { FileFolderEditor } from '@/components/library/file-folder-editor';
 import { FileOpen } from '@/components/library/file-open';
 import { FileTagEditor } from '@/components/library/file-tag-editor';
 import { FileTypeIcon } from '@/components/library/file-type-icon';
 import { FileUploadDialog } from '@/components/library/file-upload-dialog';
+import { addFileToFolder, foldersEndpoint, type Folder } from '@/components/library/folders';
 import { ItemEditor } from '@/components/library/item-editor';
 import { errorMessage, fetchTags, type FileItem, type Tag } from '@/components/library/items';
+import { ManagerBrowser, ManagerItemMenu } from '@/components/library/manager-browser';
 import {
     AddExistingFiles,
     FolderEditor,
     ManagerConfirmation,
     ManagerError,
-    foldersEndpoint,
-    type Folder,
 } from '@/components/library/manager-dialogs';
 import { ManagerPagination, useManagerPage } from '@/components/library/manager-list';
+import { VisibilityBadge } from '@/components/library/visibility-badge';
 import { Badge } from '@/components/ui/badge';
+import {
+    Breadcrumb,
+    BreadcrumbItem,
+    BreadcrumbLink,
+    BreadcrumbList,
+    BreadcrumbPage,
+    BreadcrumbSeparator,
+} from '@/components/ui/breadcrumb';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { DropdownMenuGroup, DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
-import { Input } from '@/components/ui/input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { toast } from '@/components/ui/toast';
@@ -51,6 +59,7 @@ import { notifyCopied } from '@/lib/toast';
 
 const filesPage = '/dashboard/files';
 const filesEndpoint = '/library/files';
+const fileDragType = 'application/x-rustbucket-files';
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const categories = [
     { value: 'all', label: 'All types' },
@@ -93,6 +102,8 @@ function FileManager({ folder: initialFolder, zip_enabled: zipEnabled, max_file_
     const [removalError, setRemovalError] = useState('');
     const [removing, setRemoving] = useState(false);
     const [pendingAction, setPendingAction] = useState(false);
+    const draggingFileIds = useRef<number[]>([]);
+    const [dropFolderId, setDropFolderId] = useState<number>();
     const search = filename.trim();
     const filesFiltered = category !== 'all' || tagId !== 'all';
     const filtered = Boolean(search || filesFiltered);
@@ -115,6 +126,7 @@ function FileManager({ folder: initialFolder, zip_enabled: zipEnabled, max_file_
     const allSelected = files.length > 0 && selectedIds.length === files.length;
     const loading = !filesResult || (showFolders && !foldersResult);
     const loadError = filesResult?.error || foldersResult?.error;
+    const canDragFiles = folders.length > 0 && !loading && !pendingAction;
     const tagOptions = [
         { value: 'all', label: 'All tags' },
         ...(tags ?? []).map((tag) => ({ value: String(tag.id), label: tag.name })),
@@ -226,6 +238,57 @@ function FileManager({ folder: initialFolder, zip_enabled: zipEnabled, max_file_
         }
     }
 
+    function startFileDrag(event: DragEvent<HTMLTableRowElement>, file: FileItem) {
+        const { currentTarget: row, target, dataTransfer } = event;
+        if (!canDragFiles || !(target instanceof Node) || !row.contains(target)) return;
+
+        const ids = selected.has(file.id) ? selectedIds : [file.id];
+        draggingFileIds.current = ids;
+        dataTransfer.clearData();
+        dataTransfer.effectAllowed = 'move';
+        dataTransfer.setData(fileDragType, 'files');
+
+        setFileDragPreview(dataTransfer, ids.length > 1 ? `${ids.length} files` : file.name);
+    }
+
+    function endFileDrag() {
+        draggingFileIds.current = [];
+        setDropFolderId(undefined);
+    }
+
+    function acceptsFileDrag(event: DragEvent) {
+        return canDragFiles && draggingFileIds.current.length > 0 && event.dataTransfer.types.includes(fileDragType);
+    }
+
+    function dropFiles(event: DragEvent, folder: Folder) {
+        if (!acceptsFileDrag(event)) return;
+        event.preventDefault();
+        const ids = draggingFileIds.current;
+        endFileDrag();
+
+        void runAction(async () => {
+            const results = await Promise.allSettled(ids.map((id) => addFileToFolder(folder.id, id)));
+            const addedIds = ids.filter((_, index) => results[index].status === 'fulfilled');
+            const failed = results.find((result) => result.status === 'rejected');
+            if (addedIds.length) refreshAfterFilesRemoved(addedIds);
+            if (failed) {
+                toast.add({
+                    title: addedIds.length ? `Added ${countLabel(addedIds.length, 'file')}` : 'Could not add files',
+                    description: addedIds.length
+                        ? 'Try dragging the remaining files again.'
+                        : errorMessage(failed.reason),
+                    type: 'error',
+                });
+            } else {
+                toast.add({
+                    title: `Added ${countLabel(addedIds.length, 'file')} to folder`,
+                    description: folder.name,
+                    type: 'success',
+                });
+            }
+        });
+    }
+
     async function copy(url: string) {
         try {
             await navigator.clipboard.writeText(url);
@@ -261,127 +324,124 @@ function FileManager({ folder: initialFolder, zip_enabled: zipEnabled, max_file_
                 }
                 if (!current) refresh();
             });
-        const menu = (
-            <ItemMenu label={`Actions for ${folder.name}`}>
-                {current && (
-                    <MenuAction onClick={rename}>
-                        <Pencil /> Rename folder
-                    </MenuAction>
-                )}
-                {current && zipEnabled && (
-                    <Menu.LinkItem className={menuItemClass} href={`${endpoint}/archive`} download>
-                        <Download /> Download ZIP
-                    </Menu.LinkItem>
-                )}
-                <MenuAction disabled={pendingAction} onClick={() => share(true)}>
-                    {folder.share_token ? (
-                        <>
-                            <Copy /> Copy public link
-                        </>
-                    ) : (
-                        <>
-                            <Globe /> Make public and copy link
-                        </>
-                    )}
-                </MenuAction>
-                {folder.share_token && (
-                    <MenuAction disabled={pendingAction} onClick={() => share(false)}>
-                        <Lock /> Make private
-                    </MenuAction>
-                )}
-                {current && (
-                    <>
-                        <Menu.Separator className="-mx-1 my-1 h-px bg-border" />
-                        <MenuAction destructive onClick={deleteFolder}>
-                            <Trash2 /> Delete folder
-                        </MenuAction>
-                    </>
-                )}
-            </ItemMenu>
-        );
-        if (current) return menu;
-
         return (
-            <RowActions
-                name={folder.name}
-                downloadHref={zipEnabled ? `${endpoint}/archive` : undefined}
-                onEdit={rename}
-                onDelete={deleteFolder}
-            >
-                {menu}
-            </RowActions>
+            <div className="flex items-center justify-end gap-0.5">
+                {zipEnabled && <DownloadAction href={`${endpoint}/archive`} label={`Download ${folder.name} as ZIP`} />}
+                <ManagerItemMenu label={`Actions for ${folder.name}`}>
+                    <DropdownMenuGroup>
+                        <DropdownMenuItem onClick={rename}>
+                            <Pencil /> Rename folder
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={pendingAction} onClick={() => share(true)}>
+                            {folder.share_token ? (
+                                <>
+                                    <Copy /> Copy public link
+                                </>
+                            ) : (
+                                <>
+                                    <Globe /> Make public and copy link
+                                </>
+                            )}
+                        </DropdownMenuItem>
+                        {folder.share_token && (
+                            <DropdownMenuItem disabled={pendingAction} onClick={() => share(false)}>
+                                <Lock /> Make private
+                            </DropdownMenuItem>
+                        )}
+                    </DropdownMenuGroup>
+                </ManagerItemMenu>
+                <Button
+                    variant="ghost-destructive"
+                    size="icon-sm"
+                    aria-label={`Delete ${folder.name}`}
+                    title="Delete folder"
+                    onClick={deleteFolder}
+                >
+                    <Trash2 />
+                </Button>
+            </div>
         );
     }
 
     function fileActions(file: FileItem) {
         const endpoint = `${filesEndpoint}/${file.id}`;
-        const menu = (
-            <ItemMenu label={`Actions for ${file.name}`}>
-                <MenuAction onClick={() => setEditor({ kind: 'file-folder', file })}>
-                    <FolderPlus /> Add to folder
-                </MenuAction>
-                {activeFolder && (
-                    <MenuAction
-                        disabled={pendingAction}
-                        onClick={() =>
-                            void runAction(async () => {
-                                await requestJson(`${foldersEndpoint}/${activeFolder.id}/files/${file.id}`, {
-                                    method: 'DELETE',
-                                });
-                                refreshAfterFilesRemoved([file.id]);
-                                toast.add({ title: 'Removed from folder', description: file.name, type: 'success' });
-                            })
-                        }
-                    >
-                        <X /> Remove from folder
-                    </MenuAction>
-                )}
-                <MenuAction disabled={!tags} onClick={() => setEditor({ kind: 'tags', file })}>
-                    <Tags /> Manage tags
-                </MenuAction>
-                <MenuAction
-                    disabled={pendingAction}
-                    onClick={() =>
-                        void runAction(async () => {
-                            const updated = await requestJson<FileItem>(endpoint, {
-                                method: 'PATCH',
-                                body: { is_public: !file.is_public },
-                            });
-                            refresh();
-                            toast.add({
-                                title: updated.is_public ? 'File is public' : 'File is private',
-                                type: 'success',
-                            });
-                        })
-                    }
-                >
-                    {file.is_public ? (
-                        <>
-                            <Lock /> Make private
-                        </>
-                    ) : (
-                        <>
-                            <Globe /> Make public
-                        </>
-                    )}
-                </MenuAction>
-                {file.url && (
-                    <MenuAction onClick={() => void copy(file.url ?? '')}>
-                        <Copy /> Copy public link
-                    </MenuAction>
-                )}
-            </ItemMenu>
-        );
-
         return (
-            <RowActions
-                name={file.name}
-                downloadHref={`${endpoint}/download`}
-                onEdit={() => setEditor({ kind: 'rename-file', file })}
-                onDelete={() => requestRemoval({ kind: 'files', ids: [file.id], name: file.name })}
-            >
-                {menu}
-            </RowActions>
+            <div className="flex items-center justify-end gap-0.5">
+                <DownloadAction href={`${endpoint}/download`} label={`Download ${file.name}`} />
+                <ManagerItemMenu label={`Actions for ${file.name}`}>
+                    <DropdownMenuGroup>
+                        <DropdownMenuItem onClick={() => setEditor({ kind: 'rename-file', file })}>
+                            <Pencil /> Rename file
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onClick={() => setEditor({ kind: 'file-folder', file })}>
+                            <FolderPlus /> Add to folder
+                        </DropdownMenuItem>
+                        {activeFolder && (
+                            <DropdownMenuItem
+                                disabled={pendingAction}
+                                onClick={() =>
+                                    void runAction(async () => {
+                                        await requestJson(`${foldersEndpoint}/${activeFolder.id}/files/${file.id}`, {
+                                            method: 'DELETE',
+                                        });
+                                        refreshAfterFilesRemoved([file.id]);
+                                        toast.add({
+                                            title: 'Removed from folder',
+                                            description: file.name,
+                                            type: 'success',
+                                        });
+                                    })
+                                }
+                            >
+                                <X /> Remove from folder
+                            </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem disabled={!tags} onClick={() => setEditor({ kind: 'tags', file })}>
+                            <Tags /> Manage tags
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                            disabled={pendingAction}
+                            onClick={() =>
+                                void runAction(async () => {
+                                    const updated = await requestJson<FileItem>(endpoint, {
+                                        method: 'PATCH',
+                                        body: { is_public: !file.is_public },
+                                    });
+                                    refresh();
+                                    toast.add({
+                                        title: updated.is_public ? 'File is public' : 'File is private',
+                                        type: 'success',
+                                    });
+                                })
+                            }
+                        >
+                            {file.is_public ? (
+                                <>
+                                    <Lock /> Make private
+                                </>
+                            ) : (
+                                <>
+                                    <Globe /> Make public
+                                </>
+                            )}
+                        </DropdownMenuItem>
+                        {file.url && (
+                            <DropdownMenuItem onClick={() => void copy(file.url ?? '')}>
+                                <Copy /> Copy public link
+                            </DropdownMenuItem>
+                        )}
+                    </DropdownMenuGroup>
+                </ManagerItemMenu>
+                <Button
+                    variant="ghost-destructive"
+                    size="icon-sm"
+                    aria-label={`Delete ${file.name}`}
+                    title="Delete file"
+                    onClick={() => requestRemoval({ kind: 'files', ids: [file.id], name: file.name })}
+                >
+                    <Trash2 />
+                </Button>
+            </div>
         );
     }
 
@@ -391,18 +451,19 @@ function FileManager({ folder: initialFolder, zip_enabled: zipEnabled, max_file_
             <header className="flex flex-wrap items-end justify-between gap-4">
                 <div className="grid min-w-0 gap-2">
                     {activeFolder && (
-                        <nav
-                            aria-label="File location"
-                            className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground"
-                        >
-                            <Link href={filesPage} className="shrink-0 hover:text-foreground">
-                                Files
-                            </Link>
-                            <ChevronRight className="size-3.5 shrink-0" aria-hidden="true" />
-                            <span aria-current="page" className="truncate" title={activeFolder.name}>
-                                {activeFolder.name}
-                            </span>
-                        </nav>
+                        <Breadcrumb aria-label="File location">
+                            <BreadcrumbList className="flex-nowrap">
+                                <BreadcrumbItem className="shrink-0">
+                                    <BreadcrumbLink render={<Link href={filesPage} />}>Files</BreadcrumbLink>
+                                </BreadcrumbItem>
+                                <BreadcrumbSeparator />
+                                <BreadcrumbItem className="min-w-0">
+                                    <BreadcrumbPage className="truncate" title={activeFolder.name}>
+                                        {activeFolder.name}
+                                    </BreadcrumbPage>
+                                </BreadcrumbItem>
+                            </BreadcrumbList>
+                        </Breadcrumb>
                     )}
                     <h1 className="font-heading text-3xl font-semibold tracking-tight wrap-anywhere sm:text-4xl">
                         {activeFolder?.name ?? 'Files'}
@@ -433,74 +494,100 @@ function FileManager({ folder: initialFolder, zip_enabled: zipEnabled, max_file_
                 </div>
             </header>
 
-            <section aria-label="File browser" className="min-w-0 rounded-xl border bg-card text-card-foreground">
-                <div className="flex flex-wrap items-center gap-2 p-3">
-                    <div className="relative min-w-48 flex-1">
-                        <Search
-                            aria-hidden="true"
-                            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-                        />
-                        <Input
-                            type="search"
-                            value={filename}
-                            className="pl-9"
-                            aria-label={activeFolder ? 'Search this folder' : 'Search files and folders'}
-                            placeholder={activeFolder ? 'Search this folder' : 'Search files and folders'}
-                            maxLength={255}
-                            onChange={(event) => {
-                                setFilename(event.target.value);
-                                setFolderPage(1);
-                                changeFilePage(1);
-                            }}
-                        />
-                    </div>
-                    <Select
-                        items={categories}
-                        value={category}
-                        onValueChange={(value) => {
-                            setCategory(value ?? 'all');
-                            changeFilePage(1);
-                        }}
-                    >
-                        <SelectTrigger aria-label="Filter by file type" className="min-w-26">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false}>
-                            {categories.map((option) => (
-                                <SelectItem key={option.value} value={option.value}>
-                                    {option.label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                    <Select
-                        items={tagOptions}
-                        value={tagId}
-                        disabled={!tags}
-                        onValueChange={(value) => {
-                            setTagId(value ?? 'all');
-                            changeFilePage(1);
-                        }}
-                    >
-                        <SelectTrigger aria-label="Filter by tag" className="max-w-40 min-w-24">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent alignItemWithTrigger={false}>
-                            {tagOptions.map((option) => (
-                                <SelectItem key={option.value} value={option.value}>
-                                    {option.label}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
+            <ManagerBrowser
+                label="File browser"
+                toolbar={
+                    <>
+                        <InputGroup className="min-w-0 basis-full @lg:basis-0 @lg:grow">
+                            <InputGroupAddon>
+                                <Search aria-hidden="true" />
+                            </InputGroupAddon>
+                            <InputGroupInput
+                                type="search"
+                                value={filename}
+                                aria-label={activeFolder ? 'Search this folder' : 'Search files and folders'}
+                                placeholder={activeFolder ? 'Search this folder' : 'Search files and folders'}
+                                maxLength={255}
+                                onChange={(event) => {
+                                    setFilename(event.target.value);
+                                    setFolderPage(1);
+                                    changeFilePage(1);
+                                }}
+                            />
+                        </InputGroup>
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <Select
+                                items={categories}
+                                value={category}
+                                onValueChange={(value) => {
+                                    setCategory(value ?? 'all');
+                                    changeFilePage(1);
+                                }}
+                            >
+                                <SelectTrigger aria-label="Filter by file type" className="min-w-26">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent alignItemWithTrigger={false}>
+                                    <SelectGroup>
+                                        {categories.map((option) => (
+                                            <SelectItem key={option.value} value={option.value}>
+                                                {option.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectGroup>
+                                </SelectContent>
+                            </Select>
+                            <Select
+                                items={tagOptions}
+                                value={tagId}
+                                disabled={!tags}
+                                onValueChange={(value) => {
+                                    setTagId(value ?? 'all');
+                                    changeFilePage(1);
+                                }}
+                            >
+                                <SelectTrigger aria-label="Filter by tag" className="max-w-40 min-w-24">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent alignItemWithTrigger={false}>
+                                    <SelectGroup>
+                                        {tagOptions.map((option) => (
+                                            <SelectItem key={option.value} value={option.value}>
+                                                {option.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectGroup>
+                                </SelectContent>
+                            </Select>
+                            {filtered && (
+                                <Button variant="ghost" size="sm" onClick={clearFilters}>
+                                    <X data-icon="inline-start" /> Clear filters
+                                </Button>
+                            )}
+                        </div>
+                    </>
+                }
+                footer={
+                    !loading &&
+                    (filesResult?.page || foldersResult?.page) && (
+                        <>
+                            <span className="mr-auto">
+                                {foldersResult?.page ? `${countLabel(foldersResult.page.total, 'folder')} · ` : ''}
+                                {countLabel(filesResult?.page?.total ?? 0, 'file')}
+                            </span>
+                            <ManagerPagination page={foldersResult?.page} label="Folders" onChange={setFolderPage} />
+                            <ManagerPagination page={filesResult?.page} label="Files" onChange={changeFilePage} />
+                        </>
+                    )
+                }
+            >
                 {tagError && (
-                    <p className="px-3 pb-3 text-xs text-destructive" role="alert">
+                    <p className="border-b px-4 py-2 text-sm text-destructive" role="alert">
                         Could not load tags. {tagError}
                     </p>
                 )}
                 {selectedIds.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 border-t bg-muted/40 px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-2 border-b bg-primary/8 px-4 py-2">
                         <span className="mr-auto text-sm font-medium" role="status">
                             {selectedIds.length} selected
                         </span>
@@ -518,154 +605,182 @@ function FileManager({ folder: initialFolder, zip_enabled: zipEnabled, max_file_
                 )}
 
                 {loadError && (
-                    <div className="flex flex-wrap items-center gap-2 border-t p-3">
+                    <div className="flex flex-wrap items-center gap-2 p-4">
                         <ManagerError message={loadError} />
                         <Button variant="outline" size="sm" onClick={refresh}>
                             Try again
                         </Button>
                     </div>
                 )}
-                <Table className="table-fixed border-t">
-                    <TableCaption className="sr-only">
-                        {activeFolder ? `Files in ${activeFolder.name}` : 'Folders and files at the root'}
-                    </TableCaption>
-                    <TableHeader className="bg-muted/50">
-                        <TableRow>
-                            <TableHead scope="col" className="w-10 pl-4 sm:w-12">
-                                <Checkbox
-                                    aria-label="Select all files on this page"
-                                    checked={allSelected}
-                                    indeterminate={!allSelected && selectedIds.length > 0}
-                                    disabled={loading || files.length === 0}
-                                    onCheckedChange={() =>
-                                        setSelected(allSelected ? new Set() : new Set(files.map((file) => file.id)))
-                                    }
-                                />
-                            </TableHead>
-                            <TableHead scope="col">Name</TableHead>
-                            <TableHead scope="col" className="hidden w-23 text-right md:table-cell">
-                                Size
-                            </TableHead>
-                            <TableHead scope="col" className="hidden w-31 lg:table-cell">
-                                Added
-                            </TableHead>
-                            <TableHead scope="col" className="hidden w-27 sm:table-cell">
-                                Visibility
-                            </TableHead>
-                            <TableHead scope="col" className="w-30 pr-3 text-right sm:w-34">
-                                Actions
-                            </TableHead>
-                        </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                        {folders.map((folder) => (
-                            <TableRow key={`folder-${folder.id}`}>
-                                <TableCell />
-                                <TableHead scope="row" className="h-auto py-2.5">
-                                    <Link
-                                        href={`${filesPage}?folder_id=${folder.id}`}
-                                        className="group/folder flex min-w-0 items-center gap-3"
-                                        title={folder.name}
-                                    >
-                                        <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-amber-500/25 bg-amber-500/8 text-amber-700 dark:text-amber-300">
-                                            <FolderIcon aria-hidden="true" className="size-4.5" />
-                                        </span>
-                                        <span className="min-w-0 truncate group-hover/folder:underline group-hover/folder:underline-offset-3">
-                                            {folder.name}
-                                        </span>
-                                    </Link>
-                                    <p className="mt-0.5 ml-11 text-xs font-normal text-muted-foreground sm:hidden">
-                                        {folder.share_token ? 'Public folder' : 'Private folder'}
-                                    </p>
-                                </TableHead>
-                                <TableCell className="hidden md:table-cell">
-                                    <span className="sr-only">Folder</span>
-                                </TableCell>
-                                <AddedDate value={folder.created_at} />
-                                <TableCell className="hidden sm:table-cell">
-                                    <Visibility isPublic={Boolean(folder.share_token)} />
-                                </TableCell>
-                                <TableCell className="px-1 sm:px-2">{folderActions(folder)}</TableCell>
-                            </TableRow>
-                        ))}
-                        {files.map((file) => (
-                            <TableRow
-                                key={`file-${file.id}`}
-                                data-state={selected.has(file.id) ? 'selected' : undefined}
-                            >
-                                <TableCell className="pl-4">
+                {(files.length > 0 || folders.length > 0) && (
+                    <Table className="table-fixed">
+                        <TableCaption className="sr-only">
+                            {activeFolder ? `Files in ${activeFolder.name}` : 'Folders and files at the root'}
+                        </TableCaption>
+                        <TableHeader className="bg-muted/40">
+                            <TableRow>
+                                <TableHead scope="col" className="w-9 pl-3 @sm:w-12 @sm:pl-4">
                                     <Checkbox
-                                        checked={selected.has(file.id)}
-                                        aria-label={`Select ${file.name}`}
-                                        onCheckedChange={(checked) =>
-                                            setSelected((previous) => {
-                                                const next = new Set(previous);
-                                                if (checked) next.add(file.id);
-                                                else next.delete(file.id);
-                                                return next;
-                                            })
+                                        aria-label="Select all files on this page"
+                                        checked={allSelected}
+                                        indeterminate={!allSelected && selectedIds.length > 0}
+                                        disabled={loading || files.length === 0}
+                                        onCheckedChange={() =>
+                                            setSelected(allSelected ? new Set() : new Set(files.map((file) => file.id)))
                                         }
                                     />
-                                </TableCell>
-                                <TableHead scope="row" className="h-auto py-2.5">
-                                    <div className="flex min-w-0 items-center gap-3">
-                                        <FileTypeIcon name={file.name} mimeType={file.mime_type} className="size-8" />
-                                        <div className="grid min-w-0 justify-items-start">
-                                            <div className="min-w-0 max-w-full" title={file.name}>
-                                                <FileOpen
-                                                    file={file}
-                                                    onDeleted={() => refreshAfterFilesRemoved([file.id])}
-                                                    className="block max-w-full truncate"
-                                                />
-                                            </div>
-                                            <p className="text-xs font-normal text-muted-foreground md:hidden">
-                                                {formatBytes(file.size)}
-                                                <span className="sm:hidden">
-                                                    {' · '}
-                                                    {file.is_public ? 'Public' : 'Private'}
-                                                </span>
-                                            </p>
-                                            {file.tags.length > 0 && (
-                                                <div className="mt-1 flex min-w-0 max-w-full flex-wrap gap-1">
-                                                    {file.tags.map((tag) => (
-                                                        <Badge
-                                                            key={tag.id}
-                                                            variant="outline"
-                                                            className="max-w-full font-normal"
-                                                        >
-                                                            <span className="truncate" title={tag.name}>
-                                                                {tag.name}
-                                                            </span>
-                                                        </Badge>
-                                                    ))}
-                                                </div>
-                                            )}
-                                        </div>
-                                    </div>
                                 </TableHead>
-                                <TableCell className="hidden text-right text-muted-foreground tabular-nums md:table-cell">
-                                    {formatBytes(file.size)}
-                                </TableCell>
-                                <AddedDate value={file.created_at} />
-                                <TableCell className="hidden sm:table-cell">
-                                    <Visibility isPublic={file.is_public} />
-                                </TableCell>
-                                <TableCell className="px-1 sm:px-2">{fileActions(file)}</TableCell>
+                                <TableHead scope="col">Name</TableHead>
+                                <TableHead scope="col" className="hidden w-23 text-right @lg:table-cell">
+                                    Size
+                                </TableHead>
+                                <TableHead scope="col" className="hidden w-31 @2xl:table-cell">
+                                    Added
+                                </TableHead>
+                                <TableHead scope="col" className="hidden w-27 @md:table-cell">
+                                    Visibility
+                                </TableHead>
+                                <TableHead scope="col" className="w-27 pr-3 text-right @sm:w-30 @sm:pr-4">
+                                    Actions
+                                </TableHead>
                             </TableRow>
-                        ))}
-                    </TableBody>
-                </Table>
+                        </TableHeader>
+                        <TableBody>
+                            {folders.map((folder) => (
+                                <TableRow
+                                    key={`folder-${folder.id}`}
+                                    data-drop-target={dropFolderId === folder.id || undefined}
+                                    className="data-[drop-target=true]:bg-primary/15"
+                                    onDragOver={(event) => {
+                                        if (!acceptsFileDrag(event)) return;
+                                        event.preventDefault();
+                                        event.dataTransfer.dropEffect = 'move';
+                                        if (dropFolderId !== folder.id) setDropFolderId(folder.id);
+                                    }}
+                                    onDragLeave={(event) => {
+                                        if (
+                                            event.relatedTarget instanceof Node &&
+                                            event.currentTarget.contains(event.relatedTarget)
+                                        )
+                                            return;
+                                        setDropFolderId((current) => (current === folder.id ? undefined : current));
+                                    }}
+                                    onDrop={(event) => dropFiles(event, folder)}
+                                >
+                                    <TableCell />
+                                    <TableHead scope="row" className="h-auto py-1.5">
+                                        <Link
+                                            href={`${filesPage}?folder_id=${folder.id}`}
+                                            className="group/folder flex min-w-0 items-center gap-2.5"
+                                            title={folder.name}
+                                        >
+                                            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-text">
+                                                <FolderIcon aria-hidden="true" className="size-4.5" />
+                                            </span>
+                                            <span className="grid min-w-0">
+                                                <span className="truncate group-hover/folder:underline group-hover/folder:underline-offset-3">
+                                                    {folder.name}
+                                                </span>
+                                                <span className="text-xs font-normal text-muted-foreground @md:hidden">
+                                                    {folder.share_token ? 'Public folder' : 'Private folder'}
+                                                </span>
+                                            </span>
+                                        </Link>
+                                    </TableHead>
+                                    <TableCell className="hidden @lg:table-cell">
+                                        <span className="sr-only">Folder</span>
+                                    </TableCell>
+                                    <AddedDate value={folder.created_at} />
+                                    <TableCell className="hidden @md:table-cell">
+                                        <VisibilityBadge isPublic={Boolean(folder.share_token)} />
+                                    </TableCell>
+                                    <TableCell className="px-1.5 @sm:px-3">{folderActions(folder)}</TableCell>
+                                </TableRow>
+                            ))}
+                            {files.map((file) => (
+                                <TableRow
+                                    key={`file-${file.id}`}
+                                    data-state={selected.has(file.id) ? 'selected' : undefined}
+                                    className={canDragFiles ? 'cursor-grab active:cursor-grabbing' : undefined}
+                                    title={canDragFiles ? 'Drag to a folder' : undefined}
+                                    draggable={canDragFiles}
+                                    onDragStart={(event) => startFileDrag(event, file)}
+                                    onDragEnd={endFileDrag}
+                                >
+                                    <TableCell className="pl-3 @sm:pl-4">
+                                        <Checkbox
+                                            checked={selected.has(file.id)}
+                                            aria-label={`Select ${file.name}`}
+                                            onCheckedChange={(checked) =>
+                                                setSelected((previous) => {
+                                                    const next = new Set(previous);
+                                                    if (checked) next.add(file.id);
+                                                    else next.delete(file.id);
+                                                    return next;
+                                                })
+                                            }
+                                        />
+                                    </TableCell>
+                                    <TableHead scope="row" className="h-auto py-1.5">
+                                        <div className="flex min-w-0 items-center gap-2.5">
+                                            <FileTypeIcon name={file.name} mimeType={file.mime_type} />
+                                            <div className="grid min-w-0 justify-items-start">
+                                                <div className="min-w-0 max-w-full" title={file.name}>
+                                                    <FileOpen
+                                                        file={file}
+                                                        onDeleted={() => refreshAfterFilesRemoved([file.id])}
+                                                        className="block max-w-full truncate"
+                                                    />
+                                                </div>
+                                                <p className="text-xs font-normal text-muted-foreground @lg:hidden">
+                                                    {formatBytes(file.size)}
+                                                    <span className="@md:hidden">
+                                                        {' · '}
+                                                        {file.is_public ? 'Public' : 'Private'}
+                                                    </span>
+                                                </p>
+                                                {file.tags.length > 0 && (
+                                                    <div className="mt-1 flex min-w-0 max-w-full flex-wrap gap-1">
+                                                        {file.tags.map((tag) => (
+                                                            <Badge
+                                                                key={tag.id}
+                                                                variant="outline"
+                                                                className="max-w-full font-normal"
+                                                            >
+                                                                <span className="truncate" title={tag.name}>
+                                                                    {tag.name}
+                                                                </span>
+                                                            </Badge>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </TableHead>
+                                    <TableCell className="hidden text-right text-muted-foreground tabular-nums @lg:table-cell">
+                                        {formatBytes(file.size)}
+                                    </TableCell>
+                                    <AddedDate value={file.created_at} />
+                                    <TableCell className="hidden @md:table-cell">
+                                        <VisibilityBadge isPublic={file.is_public} />
+                                    </TableCell>
+                                    <TableCell className="px-1.5 @sm:px-3">{fileActions(file)}</TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                )}
 
                 {loading && (
                     <div
                         role="status"
-                        className="flex items-center justify-center gap-2 border-t py-12 text-sm text-muted-foreground"
+                        className="flex min-h-44 items-center justify-center gap-2 text-sm text-muted-foreground"
                     >
                         <Spinner /> Loading files…
                     </div>
                 )}
                 {!loading && !loadError && !files.length && !folders.length && (
-                    <Empty className="border-t">
+                    <Empty className="min-h-64">
                         <EmptyHeader>
                             <EmptyMedia variant="icon">{activeFolder ? <FolderIcon /> : <FileIcon />}</EmptyMedia>
                             <EmptyTitle>
@@ -683,24 +798,9 @@ function FileManager({ folder: initialFolder, zip_enabled: zipEnabled, max_file_
                                       : 'Upload a file or create a folder to get started.'}
                             </EmptyDescription>
                         </EmptyHeader>
-                        {filtered ? (
-                            <Button variant="outline" size="sm" onClick={clearFilters}>
-                                Clear filters
-                            </Button>
-                        ) : null}
                     </Empty>
                 )}
-                {!loading && (filesResult?.page || foldersResult?.page) && (
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t px-3 py-2.5 text-xs text-muted-foreground">
-                        <span className="mr-auto">
-                            {foldersResult?.page ? `${countLabel(foldersResult.page.total, 'folder')} · ` : ''}
-                            {countLabel(filesResult?.page?.total ?? 0, 'file')}
-                        </span>
-                        <ManagerPagination page={foldersResult?.page} label="Folders" onChange={setFolderPage} />
-                        <ManagerPagination page={filesResult?.page} label="Files" onChange={changeFilePage} />
-                    </div>
-                )}
-            </section>
+            </ManagerBrowser>
 
             {editor?.kind === 'folder' && (
                 <FolderEditor
@@ -781,104 +881,22 @@ function countLabel(count: number, singular: string) {
 
 function AddedDate({ value }: { value: string }) {
     return (
-        <TableCell className="hidden text-muted-foreground lg:table-cell">
+        <TableCell className="hidden text-muted-foreground @2xl:table-cell">
             <time dateTime={value}>{date.format(new Date(value))}</time>
         </TableCell>
     );
 }
 
-function Visibility({ isPublic }: { isPublic: boolean }) {
+function DownloadAction({ href, label }: { href: string; label: string }) {
     return (
-        <Badge variant={isPublic ? 'secondary' : 'outline'}>
-            {isPublic ? <Globe data-icon="inline-start" /> : <Lock data-icon="inline-start" />}
-            {isPublic ? 'Public' : 'Private'}
-        </Badge>
+        <a
+            className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })}
+            aria-label={label}
+            title={label}
+            href={href}
+            download
+        >
+            <Download />
+        </a>
     );
-}
-
-function RowActions({
-    name,
-    downloadHref,
-    onEdit,
-    onDelete,
-    children,
-}: {
-    name: string;
-    downloadHref?: string;
-    onEdit: () => void;
-    onDelete: () => void;
-    children: ReactNode;
-}) {
-    return (
-        <div className="flex items-center justify-end sm:gap-0.5">
-            {downloadHref && (
-                <a
-                    className={buttonVariants({
-                        variant: 'ghost',
-                        size: 'icon-sm',
-                        className: 'text-muted-foreground',
-                    })}
-                    aria-label={`Download ${name}`}
-                    title="Download"
-                    href={downloadHref}
-                    download
-                >
-                    <Download />
-                </a>
-            )}
-            <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-yellow-700 hover:text-yellow-800 dark:text-yellow-400 dark:hover:text-yellow-300"
-                aria-label={`Edit ${name}`}
-                title="Edit"
-                onClick={onEdit}
-            >
-                <Pencil />
-            </Button>
-            <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-                aria-label={`Delete ${name}`}
-                title="Delete"
-                onClick={onDelete}
-            >
-                <Trash2 />
-            </Button>
-            {children}
-        </div>
-    );
-}
-
-const menuItemClass =
-    'flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-highlighted:bg-muted data-disabled:opacity-45 [&>svg]:size-4';
-
-function ItemMenu({ label, children }: { label: string; children: ReactNode }) {
-    return (
-        <Menu.Root>
-            <Menu.Trigger render={<Button variant="ghost" size="icon-sm" aria-label={label} title={label} />}>
-                <Ellipsis />
-            </Menu.Trigger>
-            <Menu.Portal>
-                <Menu.Positioner align="end" sideOffset={4} className="z-40">
-                    <Menu.Popup className="min-w-45 rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg outline-none">
-                        {children}
-                    </Menu.Popup>
-                </Menu.Positioner>
-            </Menu.Portal>
-        </Menu.Root>
-    );
-}
-
-function MenuAction({
-    destructive,
-    ...props
-}: {
-    destructive?: boolean;
-    children: ReactNode;
-    onClick: () => void;
-    disabled?: boolean;
-}) {
-    return <Menu.Item className={`${menuItemClass}${destructive ? ' text-destructive' : ''}`} {...props} />;
 }

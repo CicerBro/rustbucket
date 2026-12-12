@@ -1,7 +1,7 @@
 import { Head } from '@inertiajs/react';
 import {
-    ChevronLeftIcon,
-    ChevronRightIcon,
+    CircleCheckIcon,
+    ClockIcon,
     CodeIcon,
     CopyIcon,
     LinkIcon,
@@ -22,11 +22,13 @@ import {
     type ShortLinkItem,
     type SnippetItem,
 } from '@/components/library/items';
+import { ManagerBrowser } from '@/components/library/manager-browser';
+import { ManagerPagination } from '@/components/library/manager-list';
+import { VisibilityBadge } from '@/components/library/visibility-badge';
 import { VisibilityButton } from '@/components/library/visibility-button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -34,6 +36,7 @@ import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, Tabl
 import AppLayout from '@/layouts/app-layout';
 
 import { notifyCopied } from '@/lib/toast';
+import { cn } from '@/lib/utils';
 
 type LibraryCollection = Exclude<Collection, 'files'>;
 type CollectionItem = SnippetItem | ShortLinkItem;
@@ -47,9 +50,6 @@ export default function Library({ collection }: { collection: LibraryCollection 
     return (
         <AppLayout>
             <Head title={title} />
-            <header>
-                <h1 className="font-heading text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
-            </header>
             <CollectionPanel key={collection} collection={collection} />
         </AppLayout>
     );
@@ -104,57 +104,72 @@ function CollectionPanel({ collection }: { collection: LibraryCollection }) {
     }
 
     return (
-        <Card>
-            <CardHeader className="flex flex-row items-center justify-between gap-3">
-                <CardTitle role="heading" aria-level={2}>
-                    {title}
-                    {result ? ` (${result.total.toLocaleString()})` : ''}
-                </CardTitle>
+        <>
+            <header className="flex flex-wrap items-end justify-between gap-4">
+                <h1 className="font-heading text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
                 <Button onClick={() => setEditor({ item: null })}>
                     <PlusIcon data-icon="inline-start" />
                     {action}
                 </Button>
-            </CardHeader>
-            <CardContent className="min-w-0">
-                <p className="text-sm text-muted-foreground" role="status">
+            </header>
+            <ManagerBrowser
+                label={`${title} browser`}
+                footer={
+                    result && (
+                        <>
+                            <span>
+                                {result.total.toLocaleString()} {result.total === 1 ? singular : title.toLowerCase()}
+                            </span>
+                            <ManagerPagination page={result} label={title} onChange={setPage} />
+                        </>
+                    )
+                }
+            >
+                <p className={notice ? 'border-b px-4 py-2 text-sm text-muted-foreground' : 'sr-only'} role="status">
                     {notice}
                 </p>
                 {copyError && (
-                    <Alert variant="destructive">
-                        <AlertDescription>{copyError}</AlertDescription>
-                    </Alert>
+                    <div className="p-4">
+                        <Alert variant="destructive">
+                            <AlertDescription>{copyError}</AlertDescription>
+                        </Alert>
+                    </div>
                 )}
                 {!visible ? (
                     <div
-                        className="flex min-h-40 items-center justify-center gap-2 text-sm text-muted-foreground"
+                        className="flex min-h-48 items-center justify-center gap-2 text-sm text-muted-foreground"
                         role="status"
                     >
                         <Spinner /> Loading {title.toLowerCase()}…
                     </div>
                 ) : visible.error ? (
-                    <Alert variant="destructive">
-                        <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-                            <span>{visible.error}</span>
-                            <Button variant="outline" size="sm" onClick={() => setRefresh((value) => value + 1)}>
-                                Retry
-                            </Button>
-                        </AlertDescription>
-                    </Alert>
+                    <div className="p-4">
+                        <Alert variant="destructive">
+                            <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                                <span>{visible.error}</span>
+                                <Button variant="outline" size="sm" onClick={() => setRefresh((value) => value + 1)}>
+                                    Retry
+                                </Button>
+                            </AlertDescription>
+                        </Alert>
+                    </div>
                 ) : result?.data.length ? (
-                    <Table tabIndex={0} className="table-fixed">
+                    <Table className="table-fixed">
                         <TableCaption className="sr-only">Your {title.toLowerCase()}</TableCaption>
-                        <TableHeader>
+                        <TableHeader className="bg-muted/40">
                             <TableRow>
-                                <TableHead scope="col">Name</TableHead>
-                                <TableHead scope="col" className="hidden w-24 sm:table-cell">
+                                <TableHead scope="col" className="pl-4">
+                                    Name
+                                </TableHead>
+                                <TableHead scope="col" className="hidden w-27 @md:table-cell">
                                     Status
                                 </TableHead>
-                                <TableHead scope="col" className="hidden w-32 md:table-cell">
+                                <TableHead scope="col" className="hidden w-32 @xl:table-cell">
                                     Created
                                 </TableHead>
                                 <TableHead
                                     scope="col"
-                                    className={collection === 'snippets' ? 'w-34 text-right' : 'w-27 text-right'}
+                                    className={cn('pr-4 text-right', collection === 'snippets' ? 'w-37' : 'w-30')}
                                 >
                                     Actions
                                 </TableHead>
@@ -166,12 +181,11 @@ function CollectionPanel({ collection }: { collection: LibraryCollection }) {
                                 const { detail, status } = describeItem(item);
                                 return (
                                     <TableRow key={item.id}>
-                                        <TableHead scope="row" className="py-2 whitespace-normal">
-                                            <div className="flex items-center gap-2">
-                                                <Icon
-                                                    aria-hidden="true"
-                                                    className="hidden size-4 shrink-0 text-muted-foreground sm:block"
-                                                />
+                                        <TableHead scope="row" className="py-1.5 pl-4 whitespace-normal">
+                                            <div className="flex min-w-0 items-center gap-2.5">
+                                                <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-text">
+                                                    <Icon aria-hidden="true" className="size-4" />
+                                                </span>
                                                 <div className="flex min-w-0 flex-col items-start gap-0.5">
                                                     <ItemName item={item} name={name} />
                                                     <span
@@ -180,30 +194,32 @@ function CollectionPanel({ collection }: { collection: LibraryCollection }) {
                                                     >
                                                         {detail}
                                                     </span>
-                                                    <span className="text-xs font-normal text-muted-foreground sm:hidden">
+                                                    <span className="text-xs font-normal text-muted-foreground @md:hidden">
                                                         {status}
                                                     </span>
                                                 </div>
                                             </div>
                                         </TableHead>
-                                        <TableCell className="hidden sm:table-cell">
-                                            <Badge
-                                                variant={
-                                                    status === 'Private' || status === 'Expired'
-                                                        ? 'outline'
-                                                        : 'secondary'
-                                                }
-                                            >
-                                                {status}
-                                            </Badge>
+                                        <TableCell className="hidden @md:table-cell">
+                                            {'is_public' in item ? (
+                                                <VisibilityBadge isPublic={item.is_public} />
+                                            ) : status === 'Expired' ? (
+                                                <Badge variant="outline">
+                                                    <ClockIcon data-icon="inline-start" /> Expired
+                                                </Badge>
+                                            ) : (
+                                                <Badge variant="success">
+                                                    <CircleCheckIcon data-icon="inline-start" /> Active
+                                                </Badge>
+                                            )}
                                         </TableCell>
-                                        <TableCell className="hidden text-muted-foreground md:table-cell">
+                                        <TableCell className="hidden text-muted-foreground @xl:table-cell">
                                             <time dateTime={item.created_at}>
                                                 {date.format(new Date(item.created_at))}
                                             </time>
                                         </TableCell>
-                                        <TableCell>
-                                            <div className="flex flex-wrap justify-end gap-0.5">
+                                        <TableCell className="px-3">
+                                            <div className="flex items-center justify-end gap-0.5">
                                                 {'is_public' in item && (
                                                     <VisibilityButton
                                                         item={item}
@@ -229,35 +245,32 @@ function CollectionPanel({ collection }: { collection: LibraryCollection }) {
                                                     <Button
                                                         variant="ghost"
                                                         size="icon-sm"
-                                                        className="cursor-pointer"
                                                         aria-label={`Copy link for ${name}`}
                                                         title="Copy link"
                                                         onClick={() => {
                                                             if (item.url) void copyUrl(item.url);
                                                         }}
                                                     >
-                                                        <CopyIcon />
+                                                        <CopyIcon aria-hidden="true" />
                                                     </Button>
                                                 )}
                                                 <Button
                                                     variant="ghost"
                                                     size="icon-sm"
-                                                    className="cursor-pointer"
                                                     aria-label={`Edit ${name}`}
-                                                    title="Edit"
+                                                    title={`Edit ${singular}`}
                                                     onClick={() => setEditor({ item })}
                                                 >
-                                                    <PencilIcon />
+                                                    <PencilIcon aria-hidden="true" />
                                                 </Button>
                                                 <Button
-                                                    variant="ghost"
+                                                    variant="ghost-destructive"
                                                     size="icon-sm"
-                                                    className="cursor-pointer"
                                                     aria-label={`Delete ${name}`}
-                                                    title="Delete"
+                                                    title={`Delete ${singular}`}
                                                     onClick={() => setDeletion(item)}
                                                 >
-                                                    <Trash2Icon />
+                                                    <Trash2Icon aria-hidden="true" />
                                                 </Button>
                                             </div>
                                         </TableCell>
@@ -267,7 +280,7 @@ function CollectionPanel({ collection }: { collection: LibraryCollection }) {
                         </TableBody>
                     </Table>
                 ) : (
-                    <Empty>
+                    <Empty className="min-h-64">
                         <EmptyHeader>
                             <EmptyMedia variant="icon">
                                 <Icon />
@@ -281,32 +294,7 @@ function CollectionPanel({ collection }: { collection: LibraryCollection }) {
                         </EmptyHeader>
                     </Empty>
                 )}
-                {result && result.last_page > 1 && (
-                    <nav
-                        className="flex flex-wrap items-center justify-between gap-3 pt-4"
-                        aria-label={`${title} pages`}
-                    >
-                        <p className="text-sm text-muted-foreground">
-                            Page {result.current_page} of {result.last_page}
-                        </p>
-                        <div className="flex gap-2">
-                            <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                                <ChevronLeftIcon data-icon="inline-start" />
-                                Previous
-                            </Button>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={page >= result.last_page}
-                                onClick={() => setPage(page + 1)}
-                            >
-                                Next
-                                <ChevronRightIcon data-icon="inline-end" />
-                            </Button>
-                        </div>
-                    </nav>
-                )}
-            </CardContent>
+            </ManagerBrowser>
             {editor && (
                 <ItemEditor
                     collection={collection}
@@ -333,7 +321,7 @@ function CollectionPanel({ collection }: { collection: LibraryCollection }) {
                     onDeleted={removed}
                 />
             )}
-        </Card>
+        </>
     );
 }
 

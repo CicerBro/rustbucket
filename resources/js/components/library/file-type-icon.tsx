@@ -14,6 +14,22 @@ const colors = {
 };
 
 const extensions: Record<string, keyof typeof colors> = {
+    avif: 'image',
+    gif: 'image',
+    heic: 'image',
+    jpeg: 'image',
+    jpg: 'image',
+    png: 'image',
+    svg: 'image',
+    webp: 'image',
+    mkv: 'video',
+    mov: 'video',
+    mp4: 'video',
+    webm: 'video',
+    flac: 'audio',
+    m4a: 'audio',
+    mp3: 'audio',
+    wav: 'audio',
     pdf: 'pdf',
     txt: 'document',
     md: 'document',
@@ -63,9 +79,9 @@ export function FileTypeIcon({
             aria-hidden="true"
             className={cn('relative inline-grid size-8 shrink-0 place-items-center', colors[family], className)}
         >
-            <FileIcon className="size-7" strokeWidth={1.4} />
+            <FileIcon className="size-[87.5%]" strokeWidth={1.4} />
             {label && (
-                <span className="absolute inset-x-0 bottom-[7px] text-center text-[7px] leading-none font-bold">
+                <span className="absolute inset-x-0 bottom-[22%] text-center text-[7px] leading-none font-bold">
                     {label}
                 </span>
             )}

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 
 import { ButtonLink } from '@/components/button-link';
 import { FolderSelect, useFolders } from '@/components/library/folder-select';
+import { addFileToFolder } from '@/components/library/folders';
 import { errorMessage } from '@/components/library/items';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -15,7 +16,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
-import { requestJson } from '@/lib/api';
+import { toast } from '@/components/ui/toast';
 
 export function FileFolderEditor({
     file,
@@ -36,7 +37,6 @@ export function FileFolderEditor({
     const [folder, setFolder] = useState<number | null>(null);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState('');
-    const [notice, setNotice] = useState('');
 
     async function addFile(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
@@ -44,12 +44,12 @@ export function FileFolderEditor({
 
         setSaving(true);
         setError('');
-        setNotice('');
         try {
-            await requestJson(`/library/folders/${folder}/files/${file.id}`, { method: 'PUT' });
+            await addFileToFolder(folder, file.id);
             const name = result?.folders.find((item) => item.id === folder)?.name;
-            setNotice(name ? `Added to ${name}.` : 'Added to folder.');
+            toast.add({ title: 'File added to folder', description: name, type: 'success' });
             onAdded?.();
+            close();
         } catch (failure) {
             setError(errorMessage(failure));
         } finally {
@@ -91,11 +91,6 @@ export function FileFolderEditor({
                             onChange={setFolder}
                             disabled={saving}
                         />
-                        {notice && (
-                            <p role="status" className="text-sm text-muted-foreground">
-                                {notice}
-                            </p>
-                        )}
                         {error && (
                             <Alert variant="destructive">
                                 <AlertDescription>{error}</AlertDescription>

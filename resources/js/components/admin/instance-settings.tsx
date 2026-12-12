@@ -26,7 +26,7 @@ export type InstanceSettings = {
 const toggles = [
     ['registration_open', 'Open registration', 'Allow visitors to create an account.'],
     ['guest_uploads_enabled', 'Guest uploads', 'Send uploads from signed-out visitors to quarantine.'],
-    ['thumbnails_enabled', 'Generate thumbnails', 'Generate previews for supported image uploads.'],
+    ['thumbnails_enabled', 'Generate thumbnails', 'Generate previews for supported images and browser video uploads.'],
     ['folder_zip_enabled', 'Folder ZIP downloads', 'Allow users to download their folders as ZIP archives.'],
 ] as const;
 

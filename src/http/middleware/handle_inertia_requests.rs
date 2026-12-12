@@ -29,6 +29,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             }),
             registration_open,
             guest_uploads_enabled => settings.guest_uploads_enabled,
+            thumbnails_enabled => settings.thumbnails_enabled,
             status => request.session().ok().and_then(|session| session.get::<String>("status")),
         })
     }

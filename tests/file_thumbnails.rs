@@ -4,7 +4,7 @@ use app::jobs::file_thumbnail::FileThumbnail;
 use app::models::{StoredFile, User};
 use image::{DynamicImage, ImageFormat};
 use laravel::http::client::Attachment;
-use laravel::model::update;
+use laravel::model::{create, update};
 use laravel::testing::prelude::*;
 use laravel::{queue, storage};
 
@@ -136,7 +136,7 @@ async fn heic_uploads_and_regeneration_create_webp_thumbnails(app: Application) 
         .await
         .assert_ok()
         .assert_inertia()
-        .equals("images.data.0.sources.thumbnail", &thumbnail_url);
+        .equals("media.data.0.sources.thumbnail", &thumbnail_url);
     app.get(thumbnail_url)
         .acting_as(&owner)
         .await
@@ -221,6 +221,67 @@ async fn unsupported_and_oversized_images_remain_available_as_originals(app: App
         .acting_as(&owner)
         .await
         .assert_ok();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn video_thumbnail_uploads_use_the_existing_preview_and_storage(app: Application) -> laravel::Result<()> {
+    let vault = storage::fake("vault")?;
+    let owner = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let file = create!(StoredFile {
+        user_id: owner.id,
+        identifier: "browser-video",
+        storage_key: "browser-video",
+        name: "browser-video.mp4",
+        size: 1024,
+        mime_type: "video/mp4",
+        is_public: false,
+    })
+    .await?;
+    let url = format!("/library/files/{}/thumbnail", file.id);
+    let frame = Attachment::from_data(png(1024, 512)?, "frame.png");
+
+    app.put(&url)
+        .header("Accept", "application/json")
+        .attach("file", frame.clone())
+        .await
+        .assert_unauthorized();
+    app.put(&url)
+        .acting_as(&other)
+        .attach("file", frame.clone())
+        .await
+        .assert_not_found();
+    app.put(&url)
+        .acting_as(&owner)
+        .header("Accept", "application/json")
+        .attach("file", Attachment::from_data("not an image", "frame.png"))
+        .await
+        .assert_unprocessable();
+    app.put(&url)
+        .acting_as(&owner)
+        .attach("file", frame)
+        .await
+        .assert_no_content();
+
+    app.get("/dashboard/gallery")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_inertia()
+        .equals("media.data.0.sources.thumbnail", &url);
+    app.get(&url)
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_header("content-type", "image/webp");
+    app.get(&url).acting_as(&other).await.assert_not_found();
+
+    let frame_bytes = vault.get("thumbnails/browser-video.webp").await?;
+    let preview =
+        image::load_from_memory_with_format(&frame_bytes, ImageFormat::WebP).map_err(std::io::Error::other)?;
+    assert_eq!((preview.width(), preview.height()), (512, 256));
 
     Ok(())
 }

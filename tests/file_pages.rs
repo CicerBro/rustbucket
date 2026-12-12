@@ -8,7 +8,9 @@ use laravel::testing::prelude::*;
 use laravel::{queue, storage};
 
 #[laravel::test]
-async fn gallery_shows_owned_images_and_private_previews_require_ownership(app: Application) -> laravel::Result<()> {
+async fn gallery_shows_owned_images_and_videos_and_private_previews_require_ownership(
+    app: Application,
+) -> laravel::Result<()> {
     let _queue = queue::fake();
     storage::fake("vault")?;
     let owner = User::factory().create().await?;
@@ -42,6 +44,16 @@ async fn gallery_shows_owned_images_and_private_previews_require_ownership(app: 
         .assert_created()
         .json();
     let document_id = document["id"].as_u64().unwrap();
+    create!(StoredFile {
+        user_id: owner.id,
+        identifier: "gallery-video",
+        storage_key: "gallery-video.mp4",
+        name: "gallery-video.mp4",
+        mime_type: "video/mp4",
+        size: 256,
+        is_public: false,
+    })
+    .await?;
 
     app.get("/dashboard/gallery")
         .acting_as(&owner)
@@ -49,18 +61,20 @@ async fn gallery_shows_owned_images_and_private_previews_require_ownership(app: 
         .assert_ok()
         .assert_inertia()
         .component("Gallery")
-        .equals("images.total", 1)
-        .equals("images.data.0.name", "lake.png")
-        .equals("images.data.0.mime_type", "image/png")
-        .equals("images.data.0.url", json!(null))
-        .equals("images.data.0.sources.original", &preview);
+        .equals("media.total", 2)
+        .equals("media.data.0.name", "gallery-video.mp4")
+        .equals("media.data.0.preview_kind", "video")
+        .equals("media.data.1.name", "lake.png")
+        .equals("media.data.1.mime_type", "image/png")
+        .equals("media.data.1.url", json!(null))
+        .equals("media.data.1.sources.original", &preview);
     app.get("/dashboard/gallery")
         .acting_as(&other)
         .await
         .assert_ok()
         .assert_inertia()
         .component("Gallery")
-        .equals("images.total", 0);
+        .equals("media.total", 0);
 
     app.get(&detail)
         .acting_as(&owner)
@@ -105,6 +119,8 @@ async fn media_previews_use_the_stored_content_type_and_support_ranges(app: Appl
     let payload = "0123456789";
 
     for (name, mime_type, kind) in [
+        ("photo.heic", "image/heic", "image"),
+        ("photo.heif", "image/heif", "image"),
         ("track.mp3", "audio/mpeg", "audio"),
         ("clip.mp4", "video/mp4", "video"),
         ("document.pdf", "application/pdf", "pdf"),

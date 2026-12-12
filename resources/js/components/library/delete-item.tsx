@@ -1,3 +1,4 @@
+import { CircleAlertIcon, Trash2Icon } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { collections, errorMessage, type Collection } from '@/components/library/items';
@@ -10,6 +11,7 @@ import {
     AlertDialogDescription,
     AlertDialogFooter,
     AlertDialogHeader,
+    AlertDialogMedia,
     AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
@@ -57,13 +59,17 @@ export function DeleteItem({
         >
             <AlertDialogContent initialFocus={cancel}>
                 <AlertDialogHeader>
+                    <AlertDialogMedia className="bg-destructive/10 text-destructive">
+                        <Trash2Icon aria-hidden="true" />
+                    </AlertDialogMedia>
                     <AlertDialogTitle>Delete this {singular}?</AlertDialogTitle>
                     <AlertDialogDescription className="wrap-anywhere">
                         {name} will be permanently deleted.
                     </AlertDialogDescription>
                 </AlertDialogHeader>
                 {error && (
-                    <Alert variant="destructive">
+                    <Alert variant="destructive" role="alert">
+                        <CircleAlertIcon />
                         <AlertDescription>{error}</AlertDescription>
                     </Alert>
                 )}
@@ -72,7 +78,8 @@ export function DeleteItem({
                         Cancel
                     </AlertDialogCancel>
                     <AlertDialogAction variant="destructive" disabled={pending} onClick={() => void remove()}>
-                        {pending && <Spinner data-icon="inline-start" />}Delete
+                        {pending ? <Spinner data-icon="inline-start" /> : <Trash2Icon data-icon="inline-start" />}
+                        Delete
                     </AlertDialogAction>
                 </AlertDialogFooter>
             </AlertDialogContent>
