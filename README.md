@@ -4,12 +4,21 @@ Rustbucket is a self-hosted library for sharing files, syntax-highlighted snippe
 
 ## Screenshots
 
-![Rustbucket Files workspace with an upload area and a list of private sample files](docs/screenshots/files.png)
+![Rustbucket dashboard showing library totals and recent files](docs/screenshots/dashboard.png)
 
 <details>
-<summary>Home screen</summary>
+<summary>Files</summary>
 
-![Rustbucket home screen with links to sign in and open the source repository](docs/screenshots/home.png)
+![Rustbucket file manager showing sample folders, files, tags, and visibility badges](docs/screenshots/files.png)
+
+</details>
+
+<details>
+<summary>Gallery</summary>
+
+![Rustbucket Gallery in dark mode with photo and video thumbnails](docs/screenshots/gallery.png)
+
+Sample photography from [Unsplash](https://unsplash.com/license).
 
 </details>
 
