@@ -3,6 +3,7 @@ export class ApiError extends Error {
         readonly status: number,
         message: string,
         readonly fields: Record<string, string[]> = {},
+        readonly retryAfterSeconds?: number,
     ) {
         super(message);
         this.name = 'ApiError';
@@ -50,5 +51,6 @@ export async function requestJson<T = void>(path: string, { method = 'GET', body
         response.status,
         error?.message ?? (response.status === 401 ? 'Please sign in again.' : 'The request could not be completed.'),
         error?.errors,
+        response.headers.has('retry-after') ? Number(response.headers.get('retry-after')) : undefined,
     );
 }

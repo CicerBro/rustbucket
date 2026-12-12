@@ -1,7 +1,7 @@
 use laravel::db;
 use laravel::http::{Created, IntoResponse, NoContent, UploadedFile};
 use laravel::inertia::{self, Page, props};
-use laravel::model::{create, update};
+use laravel::model::create;
 use laravel::pagination::Paginator;
 use laravel::prelude::*;
 use laravel::storage;
@@ -9,6 +9,7 @@ use laravel::validation::{ValidatesRequest, invalid};
 use serde::Serialize;
 
 use crate::actions::files::{self, FileResource};
+use crate::actions::quarantine::{owned_by, reject};
 use crate::jobs::file_thumbnail;
 use crate::models::{InstanceSetting, QuarantinedUpload, StoredFile, User};
 use crate::support::file_categories::FileCategory;
@@ -44,12 +45,23 @@ pub struct Receipt {
     status: &'static str,
 }
 
-pub async fn show() -> Page {
+pub async fn admin_show() -> Page {
     inertia::render("Admin/Quarantine", props! {})
 }
 
-pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<Json<Paginator<QuarantinedUpload>>> {
-    let mut query = QuarantinedUpload::query();
+pub async fn index(
+    Authenticated(owner): Authenticated<User>,
+    Query(filters): Query<Filters>,
+) -> laravel::Result<Json<Paginator<QuarantinedUpload>>> {
+    listing(filters, Some(owner.id)).await
+}
+
+pub async fn admin_index(Query(filters): Query<Filters>) -> laravel::Result<Json<Paginator<QuarantinedUpload>>> {
+    listing(filters, None).await
+}
+
+async fn listing(filters: Filters, owner_id: Option<u64>) -> laravel::Result<Json<Paginator<QuarantinedUpload>>> {
+    let mut query = QuarantinedUpload::query().filter(owned_by(owner_id));
     if let Some(name) = filters.q {
         query = query.filter(QuarantinedUpload::name.contains(name));
     }
@@ -60,9 +72,17 @@ pub async fn index(Query(filters): Query<Filters>) -> laravel::Result<Json<Pagin
     Ok(Json(page.with_query_string()))
 }
 
-pub async fn download(Params(id): Params<u64>) -> laravel::Result<Response> {
+pub async fn download(Authenticated(owner): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<Response> {
+    download_for(id, Some(owner.id)).await
+}
+
+pub async fn admin_download(Params(id): Params<u64>) -> laravel::Result<Response> {
+    download_for(id, None).await
+}
+
+async fn download_for(id: u64, owner_id: Option<u64>) -> laravel::Result<Response> {
     let upload = QuarantinedUpload::query()
-        .filter(QuarantinedUpload::id.eq(id) & QuarantinedUpload::is_rejecting.eq(false))
+        .filter(QuarantinedUpload::id.eq(id) & QuarantinedUpload::is_rejecting.eq(false) & owned_by(owner_id))
         .first_or_fail()
         .await?;
     let disk = storage::disk("vault")?;
@@ -91,9 +111,10 @@ pub async fn store(Valid(input): Valid<GuestUpload>) -> laravel::Result<Created<
     let result = async {
         input.file.store_as("files", &storage_key).disk("vault").await?;
         db::transaction_with_attempts(5, async |_| {
-            let pending: Option<i64> = QuarantinedUpload::query().sum(QuarantinedUpload::size).await?;
+            let anonymous = QuarantinedUpload::query().filter(owned_by(None));
+            let pending: Option<i64> = anonymous.clone().sum(QuarantinedUpload::size).await?;
             if size > MAX_PENDING_BYTES.saturating_sub(pending.unwrap_or_default() as u64)
-                || QuarantinedUpload::query().count().await? >= 1_000
+                || anonymous.count().await? >= 1_000
             {
                 return Err(laravel::abort_with(
                     503,
@@ -123,17 +144,28 @@ pub async fn store(Valid(input): Valid<GuestUpload>) -> laravel::Result<Created<
 }
 
 pub async fn approve(
+    Authenticated(owner): Authenticated<User>,
+    Params(id): Params<u64>,
+) -> laravel::Result<Created<FileResource>> {
+    approve_for(id, Some(owner.id), owner.id).await
+}
+
+pub async fn admin_approve(
     Authenticated(admin): Authenticated<User>,
     Params(id): Params<u64>,
 ) -> laravel::Result<Created<FileResource>> {
+    approve_for(id, None, admin.id).await
+}
+
+async fn approve_for(id: u64, owner_id: Option<u64>, recipient: u64) -> laravel::Result<Created<FileResource>> {
     let file = db::transaction_with_attempts(5, async |_| {
         let upload = QuarantinedUpload::query()
-            .filter(QuarantinedUpload::id.eq(id) & QuarantinedUpload::is_rejecting.eq(false))
+            .filter(QuarantinedUpload::id.eq(id) & QuarantinedUpload::is_rejecting.eq(false) & owned_by(owner_id))
             .lock_for_update()
             .first_or_fail()
             .await?;
         let owner = User::query()
-            .filter(User::id.eq(admin.id))
+            .filter(User::id.eq(recipient))
             .lock_for_update()
             .first_or_fail()
             .await?;
@@ -158,19 +190,12 @@ pub async fn approve(
     Ok(Created(file.into()))
 }
 
-pub async fn destroy(Params(id): Params<u64>) -> laravel::Result<NoContent> {
-    let upload = db::transaction_with_attempts(5, async |_| {
-        let mut upload = QuarantinedUpload::query()
-            .filter(QuarantinedUpload::id.eq(id))
-            .lock_for_update()
-            .first_or_fail()
-            .await?;
-        update!(upload { is_rejecting: true }).await?;
-        Ok(upload)
-    })
-    .await?;
+pub async fn destroy(Authenticated(owner): Authenticated<User>, Params(id): Params<u64>) -> laravel::Result<NoContent> {
+    reject(id, Some(owner.id)).await?;
+    Ok(NoContent)
+}
 
-    storage::disk("vault")?.delete(&upload.storage_path()).await?;
-    upload.delete().await?;
+pub async fn admin_destroy(Params(id): Params<u64>) -> laravel::Result<NoContent> {
+    reject(id, None).await?;
     Ok(NoContent)
 }

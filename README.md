@@ -27,6 +27,8 @@ Generate an application key only when setting up a new instance. Keep the existi
 
 The homepage and Files page accept dropped, pasted, or selected files after sign-in. Choose a destination on Files or use **Upload here** from a folder. Uploads default to private, with an option to create a public share link. The workspace overview shows your 10 most recent files. Browse images in Gallery, organize files in Folders, and filter Files by name, type, or tag. Select an image, video, audio file, or PDF to preview it. Other files download when selected. Use `/settings` to edit your name or email and manage passkeys and API keys. Set `RUSTBUCKET_REPOSITORY_URL` to show a source link on the homepage.
 
+Open **Guest Uploads** and select **Create upload link**. You can name the link, change its default seven-day lifetime, and set a file count or a total size limit across all files. Anyone with the link can send files without signing in. You can revoke a link or reactivate its original URL for a new lifetime. Review and approve guest files into your private library from the same page.
+
 The admin overview shows the 10 most recent users to sign in. Administrators can manage accounts at `/admin/users` and configure branding, registration, guest uploads, quotas, thumbnails, and folder ZIP downloads at `/admin/settings`. Registration, guest uploads, and folder ZIP downloads are off by default. When guest uploads are enabled, visitors can submit files up to 16 MiB for review. Approval adds the file privately to the reviewing administrator’s library.
 
 Snippets use Syntect syntax highlighting with grammars from two-face and the Catppuccin Macchiato theme. Set `RUSTBUCKET_SNIPPET_THEME` to a bundled theme name to change the instance default. Open any snippet from your workspace to view its highlighted source. Private snippets require the owner's signed-in browser session.
@@ -69,6 +71,8 @@ The `scratch` image contains one binary with the frontend assets, views, CA cert
 ### Run the binary directly
 
 SQLite defaults to `storage/app/rustbucket.sqlite` with WAL. Laravel's storage disk abstraction keeps uploaded objects in `storage/app/vault`, with resumable chunks staged separately. Persist `storage/app` and back up the database and vault together. Set `VAULT_MAX_FILE_BYTES` for the file-size limit. The default account quota is unlimited unless configured in Admin settings or set with `VAULT_DEFAULT_QUOTA_BYTES`. Individual quotas take precedence.
+
+Upload requests use `VAULT_UPLOAD_REQUEST_MAX_FILE_BYTES` (64 GiB by default). Allow up to 5 MiB per chunk request at the reverse proxy and allow the final request enough time to stream the staged chunks into the vault. When the staging directory and vault share a disk, allow space for both copies during finalization. With TLS termination, configure Laravel's trusted proxies so the signed URL uses the public HTTPS origin.
 
 Build the distributable with `./scripts/build-release.sh`. It uses the minimal nightly toolchain with `trim-paths = "all"`, normalizes Laravel's embedded source paths in disposable dependency copies, and checks the binary before writing `target/release/rustbucket`. A direct `cargo build --release` can still embed Laravel 0.3.0's Cargo registry paths and overwrite that executable. Set `APP_ENV=production`, `APP_DEBUG=false`, a generated `APP_KEY`, and the HTTPS `APP_URL` for a deployment. Run `rustbucket migrate --force` before serving traffic. To serve the web interface, run `npm ci && npm run build` and deploy `public/` and `resources/views/` with the binary.
 

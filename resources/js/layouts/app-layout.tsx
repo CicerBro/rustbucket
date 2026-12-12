@@ -2,6 +2,7 @@ import { router, usePage } from '@inertiajs/react';
 import {
     BookOpen,
     ChartNoAxesColumn,
+    CloudUpload,
     Code,
     Files,
     Folder,
@@ -31,6 +32,7 @@ const workspace = {
         { href: '/dashboard/folders', label: 'Folders', icon: Folder },
         { href: '/dashboard/snippets', label: 'Snippets', icon: Code },
         { href: '/dashboard/short-links', label: 'Short links', icon: Link2 },
+        { href: '/dashboard/upload-requests', label: 'Guest Uploads', icon: CloudUpload },
         { href: '/settings', label: 'Account settings', icon: Settings },
     ],
 };

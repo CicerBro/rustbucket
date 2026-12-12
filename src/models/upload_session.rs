@@ -5,6 +5,7 @@ use laravel::time::Timestamp;
 pub struct UploadSession {
     pub id: u64,
     pub user_id: u64,
+    pub upload_request_id: Option<u64>,
     pub folder_id: Option<u64>,
     pub identifier: String,
     pub name: String,

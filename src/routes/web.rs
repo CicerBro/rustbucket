@@ -1,14 +1,14 @@
 use laravel::auth::{Authenticate, RedirectIfAuthenticated};
-use laravel::http::middleware::{LimitUploads, Throttle};
+use laravel::http::middleware::{LimitUploads, Throttle, Timeout};
 use laravel::prelude::*;
 
 use crate::http::handlers::{
     admin_dashboard, admin_settings, admin_users, api_keys, collections, dashboard, documentation, file_pages, files,
     folder_archives, folder_shares, passkey_sessions, passkeys, password_confirmations, profiles, quarantine,
-    registrations, sessions, settings, short_links, snippets, two_factor_authentication, two_factor_challenges,
-    welcome,
+    registrations, requested_uploads, sessions, settings, short_links, snippets, two_factor_authentication,
+    two_factor_challenges, upload_request_activations, upload_requests, welcome,
 };
-use crate::http::middleware::authorize_admin;
+use crate::http::middleware::{authorize_admin, validate_upload_request_signature};
 use crate::routes::api;
 
 pub fn routes(route: &mut Router) {
@@ -22,6 +22,28 @@ pub fn routes(route: &mut Router) {
         .post("/uploads/guest", quarantine::store)
         .middleware(Throttle::per_minute(5).bucket("guest-uploads"))
         .middleware(LimitUploads::megabytes(17));
+    route.middleware(validate_upload_request_signature).group(|route| {
+        let link = "/upload-request/{token}";
+        route.get(link, requested_uploads::show);
+        route
+            .post(link, requested_uploads::store)
+            .middleware(Throttle::per_minute(30).bucket("upload-request-start"))
+            .middleware(LimitUploads::megabytes(1));
+        route
+            .put(link, requested_uploads::update)
+            .middleware(Throttle::per_minute(600).bucket("upload-request-chunks"))
+            .middleware(LimitUploads::megabytes(5))
+            .middleware(Timeout::after(2.minutes()));
+        route
+            .patch(link, requested_uploads::complete)
+            .middleware(Throttle::per_minute(30).bucket("upload-request-complete"))
+            .middleware(LimitUploads::megabytes(1))
+            .middleware(Timeout::after(91.minutes()));
+        route
+            .delete(link, requested_uploads::destroy)
+            .middleware(Throttle::per_minute(30).bucket("upload-request-cancel"))
+            .middleware(LimitUploads::megabytes(1));
+    });
 
     route.middleware(RedirectIfAuthenticated).group(|route| {
         route.get("/login", sessions::create);
@@ -85,6 +107,15 @@ pub fn routes(route: &mut Router) {
         route.get("/dashboard/folders", folder_archives::index);
         route.get("/dashboard/snippets", collections::snippets);
         route.get("/dashboard/short-links", collections::short_links);
+        route.get("/dashboard/upload-requests", upload_requests::index);
+        route.post("/dashboard/upload-requests", upload_requests::store);
+        route.patch("/dashboard/upload-requests/{id}", upload_requests::update);
+        route.delete("/dashboard/upload-requests/{id}", upload_requests::destroy);
+        route.post(
+            "/dashboard/upload-requests/{id}/activation",
+            upload_request_activations::store,
+        );
+        route.redirect("/dashboard/quarantine", "/dashboard/upload-requests");
         route.get("/dashboard/library", collections::show);
         route.get("/settings", settings::show);
     });
@@ -104,11 +135,11 @@ pub fn routes(route: &mut Router) {
                 .post("/settings/favicon", admin_settings::store_favicon)
                 .middleware(LimitUploads::megabytes(3));
             route.delete("/settings/favicon", admin_settings::destroy_favicon);
-            route.get("/quarantine", quarantine::show);
-            route.get("/quarantine/items", quarantine::index);
-            route.get("/quarantine/{id}/download", quarantine::download);
-            route.post("/quarantine/{id}/approval", quarantine::approve);
-            route.delete("/quarantine/{id}", quarantine::destroy);
+            route.get("/quarantine", quarantine::admin_show);
+            route.get("/quarantine/items", quarantine::admin_index);
+            route.get("/quarantine/{id}/download", quarantine::admin_download);
+            route.post("/quarantine/{id}/approval", quarantine::admin_approve);
+            route.delete("/quarantine/{id}", quarantine::admin_destroy);
             route.get("/users", admin_users::index);
             route.post("/users", admin_users::store);
             route.get("/users/{id}", admin_users::show);
@@ -125,6 +156,15 @@ pub fn routes(route: &mut Router) {
     route
         .get("/library/files/{id}/preview", file_pages::preview)
         .middleware(Authenticate);
+    route
+        .prefix("/library/quarantine")
+        .middleware(Authenticate)
+        .group(|route| {
+            route.get("/items", quarantine::index);
+            route.get("/{id}/download", quarantine::download);
+            route.post("/{id}/approval", quarantine::approve);
+            route.delete("/{id}", quarantine::destroy);
+        });
 
     route.get("/f/{identifier}", files::shared);
     route.get("/s/{identifier}", snippets::shared);

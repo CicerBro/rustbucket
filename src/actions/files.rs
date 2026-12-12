@@ -149,7 +149,7 @@ pub async fn destroy(file: StoredFile) -> laravel::Result<()> {
         .await
 }
 
-fn verified_stream(
+pub(super) fn verified_stream(
     source: impl Stream<Item = laravel::Result<Bytes>>,
     mut remaining: u64,
 ) -> impl Stream<Item = laravel::Result<Bytes>> {

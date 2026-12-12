@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 use super::files::{self, NewStoredFile};
 use crate::models::{StoredFile, UploadChunk, UploadSession, User};
 
-const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
+pub(super) const CHUNK_SIZE: u64 = 4 * 1024 * 1024;
 const MAX_ACTIVE_UPLOADS: u64 = 8;
 const STAGING_DISK: &str = "staging";
 
@@ -58,6 +58,7 @@ pub async fn start(
                 files::upload_folder(&owner, folder_id).await?;
                 let active = UploadSession::query()
                     .filter(UploadSession::user_id.eq(user.id))
+                    .filter(UploadSession::upload_request_id.is_null())
                     .filter(UploadSession::expires_at.gt(Timestamp::from(laravel::now())))
                     .filter(UploadSession::completed_at.is_null())
                     .count()
@@ -100,66 +101,67 @@ pub async fn status(user: &User, identifier: &str) -> laravel::Result<UploadStat
 }
 
 pub async fn put_chunk(user: &User, identifier: &str, index: u64, file: UploadedFile) -> laravel::Result<()> {
-    mutate_upload(user, identifier, async |mut session| {
-        if session.completed_at.is_some() {
-            return Err(laravel::abort_with(409, "This upload is complete."));
-        }
+    mutate_upload(user, identifier, |session| write_chunk(session, index, file)).await
+}
 
-        if index >= chunk_count(session.size) {
-            invalid!(index => "Chunk index is outside the upload.");
-        }
+pub(super) async fn write_chunk(mut session: UploadSession, index: u64, file: UploadedFile) -> laravel::Result<()> {
+    if session.completed_at.is_some() {
+        return Err(laravel::abort_with(409, "This upload is complete."));
+    }
 
-        let expected = chunk_size(session.size, index);
-        if file.size() != expected {
-            invalid!(file => format!("Expected a {expected}-byte chunk."));
-        }
+    if index >= chunk_count(session.size) {
+        invalid!(index => "Chunk index is outside the upload.");
+    }
 
-        let bytes = file.bytes().await?;
-        let digest = hex::encode(Sha256::digest(&bytes));
-        let existing = UploadChunk::query()
-            .filter(UploadChunk::upload_session_id.eq(session.id))
-            .filter(UploadChunk::chunk_index.eq(index))
-            .first()
-            .await?;
+    let expected = chunk_size(session.size, index);
+    if file.size() != expected {
+        invalid!(file => format!("Expected a {expected}-byte chunk."));
+    }
 
-        if let Some(chunk) = &existing
-            && chunk.digest != digest
-        {
-            return Err(laravel::abort_with(
-                409,
-                "Different content already exists at this index.",
-            ));
-        }
-
-        // A cancelled disk write can still publish its chunk. The digest keeps accepted bytes immutable.
-        let path = chunk_path(&session.identifier, index, &digest);
-        let disk = storage::disk(STAGING_DISK)?;
-        if existing.is_some() {
-            if !disk.exists(&path).await? {
-                disk.put(&path, bytes).await?;
-            }
-            return Ok(());
-        }
-
-        disk.put(&path, bytes).await?;
-
-        if index == 0 {
-            update!(session {
-                mime_type: file.content_type(),
-            })
-            .await?;
-        }
-
-        create!(UploadChunk {
-            upload_session_id: session.id,
-            chunk_index: index,
-            digest,
-        })
+    let bytes = file.bytes().await?;
+    let digest = hex::encode(Sha256::digest(&bytes));
+    let existing = UploadChunk::query()
+        .filter(UploadChunk::upload_session_id.eq(session.id))
+        .filter(UploadChunk::chunk_index.eq(index))
+        .first()
         .await?;
 
-        Ok(())
+    if let Some(chunk) = &existing
+        && chunk.digest != digest
+    {
+        return Err(laravel::abort_with(
+            409,
+            "Different content already exists at this index.",
+        ));
+    }
+
+    // A cancelled disk write can still publish its chunk. The digest keeps accepted bytes immutable.
+    let path = chunk_path(&session.identifier, index, &digest);
+    let disk = storage::disk(STAGING_DISK)?;
+    if existing.is_some() {
+        if !disk.exists(&path).await? {
+            disk.put(&path, bytes).await?;
+        }
+        return Ok(());
+    }
+
+    disk.put(&path, bytes).await?;
+
+    if index == 0 {
+        update!(session {
+            mime_type: file.content_type(),
+        })
+        .await?;
+    }
+
+    create!(UploadChunk {
+        upload_session_id: session.id,
+        chunk_index: index,
+        digest,
     })
-    .await
+    .await?;
+
+    Ok(())
 }
 
 pub async fn complete(user: &User, identifier: &str) -> laravel::Result<StoredFile> {
@@ -187,9 +189,7 @@ pub async fn complete(user: &User, identifier: &str) -> laravel::Result<StoredFi
             .await?;
         }
 
-        storage::disk(STAGING_DISK)?
-            .delete_directory(&staging_path(&session.identifier))
-            .await?;
+        clear_staging(&session).await?;
 
         Ok(file)
     })
@@ -268,6 +268,25 @@ pub(crate) async fn discard_for_user(id: u64) -> laravel::Result<()> {
 }
 
 async fn assemble(user: &User, session: &UploadSession) -> laravel::Result<StoredFile> {
+    let source = staged_stream(session).await?;
+    files::store(
+        user,
+        NewStoredFile {
+            name: &session.name,
+            mime_type: session.mime_type.as_deref(),
+            size: session.size,
+            is_public: session.is_public,
+            folder_id: session.folder_id,
+            identifier: session.identifier.clone(),
+        },
+        source,
+    )
+    .await
+}
+
+pub(super) async fn staged_stream(
+    session: &UploadSession,
+) -> laravel::Result<impl laravel::stream::Stream<Item = laravel::Result<storage::Bytes>> + Send + 'static> {
     let received = chunks(session).await?;
     if received.len() as u64 != chunk_count(session.size) {
         return Err(laravel::abort_with(
@@ -279,7 +298,7 @@ async fn assemble(user: &User, session: &UploadSession) -> laravel::Result<Store
     let disk = storage::disk(STAGING_DISK)?;
     let identifier = session.identifier.clone();
     let size = session.size;
-    let source = try_stream! {
+    Ok(try_stream! {
         for chunk in received {
             let path = chunk_path(&identifier, chunk.chunk_index, &chunk.digest);
             let stored_chunk = disk.read_stream(&path).await?;
@@ -292,30 +311,25 @@ async fn assemble(user: &User, session: &UploadSession) -> laravel::Result<Store
                 yield bytes;
             }
         }
-    };
-
-    files::store(
-        user,
-        NewStoredFile {
-            name: &session.name,
-            mime_type: session.mime_type.as_deref(),
-            size,
-            is_public: session.is_public,
-            folder_id: session.folder_id,
-            identifier: session.identifier.clone(),
-        },
-        source,
-    )
-    .await
+    })
 }
 
-async fn discard(session: UploadSession) -> laravel::Result<()> {
-    storage::disk(STAGING_DISK)?
-        .delete_directory(&staging_path(&session.identifier))
-        .await?;
+pub(super) async fn discard(session: UploadSession) -> laravel::Result<()> {
+    clear_staging(&session).await?;
+    if session.upload_request_id.is_some() && session.completed_at.is_none() {
+        storage::disk("vault")?
+            .delete(&format!("files/{}", session.identifier))
+            .await?;
+    }
     session.delete().await?;
 
     Ok(())
+}
+
+pub(super) async fn clear_staging(session: &UploadSession) -> laravel::Result<()> {
+    storage::disk(STAGING_DISK)?
+        .delete_directory(&staging_path(&session.identifier))
+        .await
 }
 
 async fn mutate_upload<T, Operation, Pending>(user: &User, identifier: &str, operation: Operation) -> laravel::Result<T>
@@ -324,12 +338,7 @@ where
     Pending: Future<Output = laravel::Result<T>> + Send,
     T: Send,
 {
-    if identifier.is_empty()
-        || identifier.len() > 80
-        || !identifier
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    {
+    if !valid_identifier(identifier) {
         return Err(laravel::abort(404));
     }
 
@@ -343,6 +352,7 @@ async fn active_upload(user: &User, identifier: &str) -> laravel::Result<UploadS
     UploadSession::query()
         .filter(UploadSession::identifier.eq(identifier))
         .filter(UploadSession::user_id.eq(user.id))
+        .filter(UploadSession::upload_request_id.is_null())
         .filter(UploadSession::expires_at.gt(Timestamp::from(laravel::now())))
         .first()
         .await?
@@ -357,8 +367,20 @@ async fn chunks(session: &UploadSession) -> laravel::Result<Vec<UploadChunk>> {
         .await
 }
 
+pub(super) fn valid_identifier(identifier: &str) -> bool {
+    !identifier.is_empty()
+        && identifier.len() <= 80
+        && identifier
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
 fn upload_lock(key: &str) -> laravel::Result<Lock> {
-    Ok(cache::store("database")?.lock(&format!("rustbucket:upload:{key}"), 10.minutes()))
+    session_lock(key, 10.minutes())
+}
+
+pub(super) fn session_lock(key: &str, duration: impl Into<laravel::time::Span>) -> laravel::Result<Lock> {
+    Ok(cache::store("database")?.lock(&format!("rustbucket:upload:{key}"), duration.into()))
 }
 
 fn staging_path(identifier: &str) -> String {
@@ -369,7 +391,7 @@ fn chunk_path(identifier: &str, index: u64, digest: &str) -> String {
     format!("{}/{index}-{digest}.part", staging_path(identifier))
 }
 
-fn chunk_count(size: u64) -> u64 {
+pub(super) fn chunk_count(size: u64) -> u64 {
     size.div_ceil(CHUNK_SIZE)
 }
 

@@ -38,6 +38,7 @@ interface Upload {
     share: boolean;
     folderId: number | null;
     session?: string;
+    requested?: { id: string; chunk_size: number; nextChunk: number };
     state: UploadState;
 }
 
@@ -50,9 +51,15 @@ function formWithFile(file: Blob, name: string) {
 async function uploadFile(
     upload: Upload,
     guest: boolean,
+    requestUrl: string | undefined,
     progress: (value: number) => void,
 ): Promise<StoredFile | null> {
     const { source, share, folderId } = upload;
+
+    if (requestUrl) {
+        await uploadForRequest(upload, requestUrl, progress);
+        return null;
+    }
 
     if (guest) {
         await requestJson('/uploads/guest', {
@@ -106,18 +113,57 @@ async function uploadFile(
     return requestJson<StoredFile>(`/library/uploads/${session.id}/completion`, { method: 'POST' });
 }
 
+async function uploadForRequest(upload: Upload, url: string, progress: (value: number) => void) {
+    const { source } = upload;
+    if (!upload.requested) {
+        const session = await requestJson<{ id: string; chunk_size: number }>(url, {
+            method: 'POST',
+            body: { name: source.name, size: source.size },
+        });
+        upload.requested = { ...session, nextChunk: 0 };
+    }
+
+    const session = upload.requested;
+    const chunkCount = Math.ceil(source.size / session.chunk_size);
+    for (let index = session.nextChunk; index < chunkCount; index += 1) {
+        const start = index * session.chunk_size;
+        const end = Math.min(start + session.chunk_size, source.size);
+        progress((start / source.size) * 99);
+        const form = formWithFile(source.slice(start, end), source.name);
+        form.set('index', String(index));
+        form.set('id', session.id);
+        try {
+            await requestJson(url, { method: 'PUT', body: form });
+        } catch (error) {
+            if (!(error instanceof ApiError) || error.status !== 429) throw error;
+            const delay = Math.min(60, Math.max(1, error.retryAfterSeconds || 60));
+            await new Promise((resolve) => setTimeout(resolve, delay * 1000));
+            await requestJson(url, { method: 'PUT', body: form });
+        }
+        session.nextChunk = index + 1;
+    }
+    progress(99);
+    await requestJson(url, { method: 'PATCH', body: { id: session.id } });
+}
+
 export function UploadBox({
     maxFileBytes,
+    remainingBytes,
+    acceptingFiles = true,
     onUploaded,
     showFilesLink = true,
     guest = false,
+    requestUrl,
     allowFolderSelection = false,
     initialFolderId,
 }: {
     maxFileBytes: number;
+    remainingBytes?: number | null;
+    acceptingFiles?: boolean;
     onUploaded?: () => void;
     showFilesLink?: boolean;
     guest?: boolean;
+    requestUrl?: string;
     allowFolderSelection?: boolean;
     initialFolderId?: number;
 }) {
@@ -128,13 +174,15 @@ export function UploadBox({
     const dragDepth = useRef(0);
     const [dragging, setDragging] = useState(false);
     const [share, setShare] = useState(false);
-    const selectFolder = allowFolderSelection && !guest;
+    const guestUpload = guest || Boolean(requestUrl);
+    const selectFolder = allowFolderSelection && !guestUpload;
     const folders = useFolders(selectFolder);
     const [chosenFolder, setChosenFolder] = useState<number | null>();
     const folderId = chosenFolder === undefined ? (initialFolderId ?? null) : chosenFolder;
     const unavailableFolder =
         folderId !== null && folders !== undefined && !folders.folders.some((folder) => folder.id === folderId);
     const folderBlocked = selectFolder && (unavailableFolder || (folderId !== null && folders === undefined));
+    const uploadBlocked = !acceptingFiles || folderBlocked;
     const [uploads, setUploads] = useState<Upload[]>([]);
     const [clipboardStatus, setClipboardStatus] = useState('');
 
@@ -149,9 +197,9 @@ export function UploadBox({
 
             setStatus({ status: 'queued' });
             queue.current = queue.current.then(async () => {
-                setStatus({ status: 'uploading' });
+                setStatus({ status: 'uploading', progress: requestUrl ? 0 : undefined });
                 try {
-                    const file = await uploadFile(upload, guest, (progress) =>
+                    const file = await uploadFile(upload, guest, requestUrl, (progress) =>
                         setStatus({ status: 'uploading', progress }),
                     );
                     setStatus({ status: 'complete', file });
@@ -164,33 +212,45 @@ export function UploadBox({
                     setStatus({
                         status: 'failed',
                         message,
-                        retryable: error instanceof ApiError && error.fields.folder_id ? false : undefined,
+                        retryable:
+                            error instanceof ApiError &&
+                            (error.fields.folder_id || (requestUrl && [403, 404, 410].includes(error.status)))
+                                ? false
+                                : undefined,
                     });
                 } finally {
                     busy.current.delete(upload.id);
                 }
             });
         },
-        [guest, onUploaded],
+        [guest, onUploaded, requestUrl],
     );
 
     const enqueue = useCallback(
         (files: FileList | readonly File[]) => {
-            if (folderBlocked) return;
+            if (uploadBlocked) return;
             const additions = Array.from(files, (source): Upload => ({
                 id: nextId.current++,
                 source,
                 share,
                 folderId: selectFolder ? folderId : null,
                 state:
-                    source.size > maxFileBytes
-                        ? { status: 'failed', message: `The limit is ${formatBytes(maxFileBytes)} per file.` }
-                        : { status: 'queued' },
+                    requestUrl && source.size === 0
+                        ? { status: 'failed', message: 'Choose a file that has content.', retryable: false }
+                        : source.size > maxFileBytes
+                          ? { status: 'failed', message: `The limit is ${formatBytes(maxFileBytes)} per file.` }
+                          : remainingBytes != null && source.size > remainingBytes
+                            ? {
+                                  status: 'failed',
+                                  message: `This link has ${formatBytes(remainingBytes)} remaining across all files.`,
+                                  retryable: false,
+                              }
+                            : { status: 'queued' },
             }));
             setUploads((items) => [...items, ...additions]);
             additions.filter((upload) => upload.state.status === 'queued').forEach(run);
         },
-        [folderBlocked, folderId, maxFileBytes, run, selectFolder, share],
+        [folderId, maxFileBytes, remainingBytes, requestUrl, run, selectFolder, share, uploadBlocked],
     );
 
     useEffect(() => {
@@ -246,91 +306,111 @@ export function UploadBox({
                     />
                 </div>
             )}
-            <section
-                aria-labelledby="drop-title"
-                className={cn(
-                    'flex min-h-60 flex-col items-center justify-center gap-4 rounded-2xl border border-dashed bg-card px-6 py-10 text-center transition-colors',
-                    dragging && 'border-primary bg-secondary',
-                )}
-                onDragEnter={(event) => {
-                    if (event.dataTransfer.types.includes('Files')) {
-                        dragDepth.current += 1;
-                        setDragging(true);
-                    }
-                }}
-                onDragOver={(event) => {
-                    if (event.dataTransfer.types.includes('Files')) {
-                        event.preventDefault();
-                        event.dataTransfer.dropEffect = 'copy';
-                    }
-                }}
-                onDragLeave={() => {
-                    dragDepth.current = Math.max(0, dragDepth.current - 1);
-                    if (dragDepth.current === 0) setDragging(false);
-                }}
-                onDrop={(event) => {
-                    event.preventDefault();
-                    dragDepth.current = 0;
-                    setDragging(false);
-                    if (event.dataTransfer.files.length) enqueue(event.dataTransfer.files);
-                }}
-            >
-                <div className="grid size-12 place-items-center rounded-xl bg-secondary text-secondary-foreground">
-                    <CloudUpload className="size-5.5" aria-hidden="true" />
-                </div>
-                <div className="flex flex-col gap-1">
-                    <h2 id="drop-title" className="text-xl font-semibold tracking-tight">
-                        Drop files here
-                    </h2>
-                    <p className="text-sm text-muted-foreground">
-                        Paste a file anywhere on this page or choose one below.
-                    </p>
-                </div>
-                <input
-                    ref={input}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={(event) => {
-                        if (event.currentTarget.files) enqueue(event.currentTarget.files);
-                        event.currentTarget.value = '';
+            {acceptingFiles && (
+                <section
+                    aria-labelledby="drop-title"
+                    className={cn(
+                        'flex min-h-60 flex-col items-center justify-center gap-4 rounded-2xl border border-dashed bg-card px-6 py-10 text-center transition-colors',
+                        dragging && 'border-primary bg-secondary',
+                    )}
+                    onDragEnter={(event) => {
+                        if (event.dataTransfer.types.includes('Files')) {
+                            dragDepth.current += 1;
+                            setDragging(true);
+                        }
                     }}
-                />
-                <Button type="button" disabled={folderBlocked} onClick={() => input.current?.click()} size="lg">
-                    Choose files
-                </Button>
-            </section>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-                {guest ? (
-                    <p className="text-sm text-muted-foreground">Files are sent to an administrator for review.</p>
-                ) : (
-                    <Field orientation="horizontal" className="w-auto">
-                        <Checkbox id="share-new-uploads" checked={share} onCheckedChange={setShare} />
-                        <FieldLabel htmlFor="share-new-uploads">Create a public share link</FieldLabel>
-                    </Field>
-                )}
-                <p className="text-xs text-muted-foreground">Up to {formatBytes(maxFileBytes)} per file</p>
-            </div>
+                    onDragOver={(event) => {
+                        if (event.dataTransfer.types.includes('Files')) {
+                            event.preventDefault();
+                            event.dataTransfer.dropEffect = 'copy';
+                        }
+                    }}
+                    onDragLeave={() => {
+                        dragDepth.current = Math.max(0, dragDepth.current - 1);
+                        if (dragDepth.current === 0) setDragging(false);
+                    }}
+                    onDrop={(event) => {
+                        event.preventDefault();
+                        dragDepth.current = 0;
+                        setDragging(false);
+                        if (event.dataTransfer.files.length) enqueue(event.dataTransfer.files);
+                    }}
+                >
+                    <div className="grid size-12 place-items-center rounded-xl bg-secondary text-secondary-foreground">
+                        <CloudUpload className="size-5.5" aria-hidden="true" />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                        <h2 id="drop-title" className="text-xl font-semibold tracking-tight">
+                            Drop files here
+                        </h2>
+                        <p className="text-sm text-muted-foreground">
+                            Paste a file anywhere on this page or choose one below.
+                        </p>
+                    </div>
+                    <input
+                        ref={input}
+                        type="file"
+                        multiple
+                        hidden
+                        onChange={(event) => {
+                            if (event.currentTarget.files) enqueue(event.currentTarget.files);
+                            event.currentTarget.value = '';
+                        }}
+                    />
+                    <Button type="button" disabled={folderBlocked} onClick={() => input.current?.click()} size="lg">
+                        Choose files
+                    </Button>
+                </section>
+            )}
+            {acceptingFiles && (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    {requestUrl ? (
+                        <p className="text-sm text-muted-foreground">Files go to the recipient for review.</p>
+                    ) : guest ? (
+                        <p className="text-sm text-muted-foreground">Files are sent to an administrator for review.</p>
+                    ) : (
+                        <Field orientation="horizontal" className="w-auto">
+                            <Checkbox id="share-new-uploads" checked={share} onCheckedChange={setShare} />
+                            <FieldLabel htmlFor="share-new-uploads">Create a public share link</FieldLabel>
+                        </Field>
+                    )}
+                    <p className="text-xs text-muted-foreground">Up to {formatBytes(maxFileBytes)} per file</p>
+                </div>
+            )}
             {uploads.length > 0 && (
-                <ul aria-label="Recent uploads" className="divide-y rounded-xl border bg-card">
+                <ul
+                    aria-label={requestUrl ? 'Upload status' : 'Recent uploads'}
+                    className="divide-y rounded-xl border bg-card"
+                >
                     {uploads.map((upload) => (
                         <li key={upload.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-                            <File className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            {requestUrl && upload.state.status === 'complete' ? (
+                                <Check
+                                    className="size-5 shrink-0 text-green-700 dark:text-green-400"
+                                    aria-hidden="true"
+                                />
+                            ) : (
+                                <File className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                            )}
                             <div className="min-w-0 flex-1">
                                 <p className="truncate text-sm font-medium">{upload.source.name}</p>
                                 <div className="text-xs text-muted-foreground" role="status">
-                                    {upload.state.status === 'complete' && (
-                                        <span>
-                                            {formatBytes(upload.source.size)} ·{' '}
-                                            {guest
-                                                ? 'Pending review'
-                                                : upload.state.file?.url
-                                                  ? 'Public link ready'
-                                                  : 'Private'}
-                                        </span>
-                                    )}
+                                    {upload.state.status === 'complete' &&
+                                        (requestUrl ? (
+                                            <span className="text-green-700 dark:text-green-400">Received</span>
+                                        ) : (
+                                            <span>
+                                                {formatBytes(upload.source.size)} ·{' '}
+                                                {guest
+                                                    ? 'Pending review'
+                                                    : upload.state.file?.url
+                                                      ? 'Public link ready'
+                                                      : 'Private'}
+                                            </span>
+                                        ))}
                                     {upload.state.status === 'queued' && 'Queued'}
-                                    {upload.state.status === 'uploading' && 'Uploading'}
+                                    {upload.state.status === 'uploading' &&
+                                        (requestUrl && upload.state.progress === 99 ? 'Saving file' : 'Uploading')}
                                     {upload.state.status === 'failed' && (
                                         <span className="text-destructive">{upload.state.message}</span>
                                     )}
@@ -348,13 +428,15 @@ export function UploadBox({
                                 <Spinner aria-hidden="true" />
                             )}
                             {upload.state.status === 'failed' &&
+                                acceptingFiles &&
                                 upload.state.retryable !== false &&
                                 upload.source.size <= maxFileBytes && (
                                     <Button size="sm" variant="outline" type="button" onClick={() => run(upload)}>
                                         <RotateCcw data-icon="inline-start" /> Retry
                                     </Button>
                                 )}
-                            {upload.state.status === 'complete' &&
+                            {!requestUrl &&
+                                upload.state.status === 'complete' &&
                                 (upload.state.file?.url ? (
                                     <div className="flex items-center gap-1">
                                         <Button

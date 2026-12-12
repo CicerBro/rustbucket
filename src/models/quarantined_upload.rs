@@ -5,6 +5,8 @@ use laravel::time::Timestamp;
 pub struct QuarantinedUpload {
     pub id: u64,
     #[serde(skip)]
+    pub user_id: Option<u64>,
+    #[serde(skip)]
     pub storage_key: String,
     pub name: String,
     pub mime_type: String,
