@@ -78,4 +78,10 @@ Build the distributable with `./scripts/build-release.sh`. It uses the minimal n
 
 To use S3-compatible object storage, build with `./scripts/build-release.sh --features s3` and set `VAULT_STORAGE_DISK=s3` along with the Laravel `AWS_*` settings in `.env.example`. Keep the bucket private so access remains governed by Rustbucket. Copy any existing vault objects while retaining their object paths before switching the disk. SQLite and the resumable staging directory still use local storage.
 
+## License
+
+Rustbucket is licensed under the [Do What the Fuck You Want to Public License, Version 2](LICENSE.md).
+
+See the [MIT notice for the Laravel for Rust starter code](THIRD_PARTY_NOTICES.md).
+
 The bundled Scalar API Reference is distributed under its MIT license. [License and third-party notices](resources/docs/scalar)

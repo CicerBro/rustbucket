@@ -3,6 +3,7 @@ name = "rustbucket"
 version = "1.0.0"
 edition = "2024"
 rust-version = "1.101"
+license = "WTFPL"
 publish = false
 
 # Keep `app` as the library name when renaming the package.
