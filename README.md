@@ -40,7 +40,7 @@ Open **Guest Uploads** and select **Create upload link**. You can name the link,
 
 The admin overview shows the 10 most recent users to sign in. Administrators can manage accounts at `/admin/users` and configure branding, registration, guest uploads, quotas, thumbnails, and folder ZIP downloads at `/admin/settings`. Registration, guest uploads, and folder ZIP downloads are off by default. When guest uploads are enabled, visitors can submit files up to 16 MiB for review. Approval adds the file privately to the reviewing administrator’s library.
 
-Snippets use Syntect syntax highlighting with grammars from two-face and the Catppuccin Macchiato theme. Set `RUSTBUCKET_SNIPPET_THEME` to a bundled theme name to change the instance default. Open any snippet from your workspace to view its highlighted source. Private snippets require the owner's signed-in browser session.
+Snippet pages show the source immediately, then load syntax highlighting from Syntect with grammars from two-face and the Catppuccin Macchiato theme. Set `RUSTBUCKET_SNIPPET_THEME` to a bundled theme name to change the instance default. The source remains readable without JavaScript. Private snippets require the owner's signed-in browser session.
 
 For development, `npm ci` followed by `npm run dev` starts the web server, queue worker, scheduler and Vite together. If running the server separately, also run `cargo run -- queue:work` and `cargo run -- schedule:work`. On a server, run the scheduler worker or invoke `schedule:run` every minute. The queue handles thumbnail generation and large account removals. HEIF previews use server thumbnails. If a thumbnail is unavailable, download the original.
 

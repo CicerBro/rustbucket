@@ -181,8 +181,10 @@ pub fn routes(route: &mut Router) {
 
     route.get("/f/{identifier}", files::shared);
     route.get("/s/{identifier}", snippets::shared);
+    route.get("/s/{identifier}/highlight", snippets::highlights::show);
     route.get("/s/{identifier}/raw", snippets::raw);
     route.get("/s/assets/copy.js", snippets::copy_script);
+    route.get("/s/assets/highlight.js", snippets::highlights::script);
     route.get("/a/{token}", folder_shares::show);
     route.get("/l/{identifier}", short_links::redirect);
 

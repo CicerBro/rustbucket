@@ -1,6 +1,9 @@
 {% extends "snippets::layout" %}
 {% block title %}{{ title }}{% endblock %}
-{% block scripts %}{% if is_public %}<script defer src="/s/assets/copy.js"></script>{% endif %}{% endblock %}
+{% block scripts %}
+    {% if is_public %}<script defer src="/s/assets/copy.js"></script>{% endif %}
+    {% if highlight %}<script defer src="/s/assets/highlight.js" data-url="/s/{{ identifier }}/highlight"></script>{% endif %}
+{% endblock %}
 {% block content %}
     <header class="page-heading">
         <div>
@@ -23,5 +26,5 @@
             </div>
         {% endif %}
     </header>
-    <pre class="snippet" tabindex="0" role="region" aria-labelledby="snippet-title" data-theme="{{ theme }}" style="--syntax-fg: {{ palette.foreground }}; --syntax-bg: {{ palette.background }}"><code id="snippet-code">{% if highlighted is defined %}{{ highlighted }}{% else %}{{ content }}{% endif %}</code></pre>
+    <pre class="snippet" tabindex="0" role="region" aria-labelledby="snippet-title" data-theme="{{ theme }}" style="--syntax-fg: {{ palette.foreground }}; --syntax-bg: {{ palette.background }}"><code id="snippet-code">{{ content }}</code></pre>
 {% endblock %}

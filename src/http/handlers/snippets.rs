@@ -1,3 +1,4 @@
+pub mod highlights;
 mod syntax;
 
 use laravel::auth::Auth;
@@ -8,7 +9,7 @@ use laravel::pagination::Paginator;
 use laravel::prelude::*;
 use laravel::time::Timestamp;
 use laravel::validation::{Field, RuleError, Sometimes, ValidationRule};
-use laravel::view::{Html, View};
+use laravel::view::View;
 use serde::Serialize;
 use two_face::theme::EmbeddedThemeName;
 
@@ -130,25 +131,15 @@ pub async fn languages() -> Json<&'static [Language]> {
 }
 
 pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> laravel::Result<View> {
-    let public = Snippet::is_public.eq(true);
-    let visibility = match auth.id().await? {
-        Some(user_id) => public | Snippet::user_id.eq(user_id),
-        None => public,
-    };
     let Snippet {
         title,
         content,
         language,
         is_public,
         ..
-    } = Snippet::query()
-        .filter(Snippet::identifier.eq(&identifier) & visibility)
-        .filter(User::active_owner(Snippet::user_id))
-        .first_or_fail()
-        .await?;
+    } = visible_snippet(&identifier, auth.id().await?).await?;
 
     let theme = default_theme();
-    let markup = syntax::highlight(&language, &content, theme).await;
     let language_name = syntax::language_name(&language).unwrap_or(&language);
     let settings = InstanceSettings::load().await?;
     let app = &laravel::config().app;
@@ -161,7 +152,7 @@ pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> lar
         .and_then(|value| url::Url::parse(value.trim()).ok())
         .filter(|url| matches!(url.scheme(), "http" | "https"))
         .map(|url| url.origin().ascii_serialization());
-    let mut page = view(
+    let page = view(
         "snippets::show",
         data! {
             app_name => settings.display_name,
@@ -170,6 +161,7 @@ pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> lar
             title,
             identifier,
             language_name,
+            highlight => syntax::can_highlight(&language, &content),
             line_count => content.lines().count(),
             is_public,
             hot_assets => hot_assets.is_some(),
@@ -179,15 +171,12 @@ pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> lar
             content,
         },
     );
-    if let Some(markup) = markup {
-        page = page.with_html("highlighted", Html::raw(markup));
-    }
 
     let dev_source = font_origin.map(|origin| format!(" {origin}")).unwrap_or_default();
     Ok(page.with_header(
         "content-security-policy",
         format!(
-            "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'{dev_source}; font-src 'self'{dev_source}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'{dev_source}; font-src 'self'{dev_source}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         ),
     )
     .with_headers([
@@ -200,7 +189,11 @@ pub async fn shared(auth: Auth<User>, Params(identifier): Params<String>) -> lar
 }
 
 pub async fn copy_script() -> Response {
-    include_str!("../../../resources/js/snippet-copy.js").with_headers([
+    script_response(include_str!("../../../resources/js/snippet-copy.js"))
+}
+
+fn script_response(source: &'static str) -> Response {
+    source.with_headers([
         ("content-type", "text/javascript; charset=utf-8"),
         ("cache-control", "no-cache"),
         ("x-content-type-options", "nosniff"),
@@ -208,17 +201,27 @@ pub async fn copy_script() -> Response {
 }
 
 pub async fn raw(Params(identifier): Params<String>) -> laravel::Result<Response> {
-    let snippet = Snippet::query()
-        .filter(Snippet::identifier.eq(&identifier) & Snippet::is_public.eq(true))
-        .filter(User::active_owner(Snippet::user_id))
-        .first_or_fail()
-        .await?;
+    let snippet = visible_snippet(&identifier, None).await?;
 
     Ok(snippet.content.with_headers([
         ("cache-control", "no-store"),
         ("content-type", "text/plain; charset=utf-8"),
         ("x-robots-tag", "noindex"),
     ]))
+}
+
+async fn visible_snippet(identifier: &str, viewer_id: Option<u64>) -> laravel::Result<Snippet> {
+    let public = Snippet::is_public.eq(true);
+    let visibility = match viewer_id {
+        Some(user_id) => public | Snippet::user_id.eq(user_id),
+        None => public,
+    };
+
+    Snippet::query()
+        .filter(Snippet::identifier.eq(identifier) & visibility)
+        .filter(User::active_owner(Snippet::user_id))
+        .first_or_fail()
+        .await
 }
 
 fn default_theme() -> EmbeddedThemeName {

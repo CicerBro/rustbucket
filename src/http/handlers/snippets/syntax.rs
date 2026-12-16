@@ -73,15 +73,18 @@ pub fn palette(name: EmbeddedThemeName) -> ThemePalette {
     }
 }
 
-pub async fn highlight(language: &str, content: &str, theme: EmbeddedThemeName) -> Option<String> {
+pub fn can_highlight(language: &str, content: &str) -> bool {
     // Unusually long lines can monopolize the grammar's regex engine.
-    if language == "text" || content.lines().any(|line| line.len() > 4096) {
+    language != "text" && content.lines().all(|line| line.len() <= 4096)
+}
+
+pub async fn highlight(language: &str, content: String, theme: EmbeddedThemeName) -> Option<String> {
+    if !can_highlight(language, &content) {
         return None;
     }
 
     let syntax = syntax_for(language)?;
     let permit = HIGHLIGHT_SLOTS.try_acquire().ok()?;
-    let content = content.to_owned();
 
     tokio::task::spawn_blocking(move || {
         let _permit = permit;

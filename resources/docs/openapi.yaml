@@ -610,13 +610,30 @@ paths:
                 - session: []
             tags: [Shared content]
             summary: Read a syntax-highlighted snippet
-            description: Private snippets are accessible to their owners through a signed-in browser session.
+            description: The page displays the source first and loads syntax highlighting asynchronously. Private snippets require the owner's signed-in browser session.
             responses:
                 '200':
-                    description: HTML page with the highlighted source and its visibility
+                    description: HTML page with escaped source and its visibility
                     content:
                         text/html:
                             schema: { type: string }
+                '404': { $ref: '#/components/responses/NotFound' }
+    /s/{identifier}/highlight:
+        parameters: [{ $ref: '#/components/parameters/Identifier' }]
+        get:
+            operationId: getSnippetHighlight
+            security:
+                - {}
+                - session: []
+            tags: [Shared content]
+            summary: Get syntax highlighting for a visible snippet
+            responses:
+                '200':
+                    description: Highlighted HTML fragment encoded as a JSON string
+                    content:
+                        application/json:
+                            schema: { type: string }
+                '204': { description: Highlighting skipped or unavailable }
                 '404': { $ref: '#/components/responses/NotFound' }
     /s/{identifier}/raw:
         parameters: [{ $ref: '#/components/parameters/Identifier' }]
