@@ -200,8 +200,8 @@ fn script_response(source: &'static str) -> Response {
     ])
 }
 
-pub async fn raw(Params(identifier): Params<String>) -> laravel::Result<Response> {
-    let snippet = visible_snippet(&identifier, None).await?;
+pub async fn raw(auth: Auth<User>, Params(identifier): Params<String>) -> laravel::Result<Response> {
+    let snippet = visible_snippet(&identifier, auth.id().await?).await?;
 
     Ok(snippet.content.with_headers([
         ("cache-control", "no-store"),

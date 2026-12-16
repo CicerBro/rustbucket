@@ -40,7 +40,14 @@ async fn snippets_are_private_until_shared(app: Application) -> laravel::Result<
     app.get(&highlight_path).acting_as(&other_user).await.assert_not_found();
     app.get(&highlight_path).acting_as(&owner).await.assert_ok();
     app.get(&raw_path).await.assert_not_found();
-    app.get(&raw_path).acting_as(&owner).await.assert_not_found();
+    app.get(&raw_path).acting_as(&other_user).await.assert_not_found();
+    let private_raw = app.get(&raw_path).acting_as(&owner).await;
+    private_raw
+        .assert_ok()
+        .assert_header("cache-control", "no-store")
+        .assert_header("content-type", "text/plain; charset=utf-8");
+    assert_eq!(private_raw.text(), content);
+
     app.get(&share_path)
         .acting_as(&owner)
         .await
@@ -51,8 +58,9 @@ async fn snippets_are_private_until_shared(app: Application) -> laravel::Result<
         .assert_dont_see_html("<span style=")
         .assert_see_html("data-theme=\"Catppuccin Macchiato\"")
         .assert_dont_see("Copy link")
-        .assert_dont_see_html("id=\"copy-snippet-code\"")
-        .assert_dont_see_html(&format!("href=\"{raw_path}\""));
+        .assert_see_html("id=\"copy-snippet-code\"")
+        .assert_see_html("<script defer src=\"/s/assets/copy.js\"></script>")
+        .assert_see_html(&format!("href=\"{raw_path}\">Raw</a>"));
 
     app.patch(&api_path)
         .acting_as(&owner)
