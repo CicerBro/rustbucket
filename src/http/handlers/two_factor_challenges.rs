@@ -17,6 +17,8 @@ const PENDING: &str = "rustbucket.auth.two_factor";
 struct PendingChallenge {
     user_id: u64,
     credential_id: u64,
+    #[serde(default)]
+    remember: bool,
     expires_at: Timestamp,
 }
 
@@ -27,13 +29,14 @@ pub struct Code {
     code: String,
 }
 
-pub(super) fn begin(session: &Session, user_id: u64, credential_id: u64) -> laravel::Result<()> {
+pub(super) fn begin(session: &Session, user_id: u64, credential_id: u64, remember: bool) -> laravel::Result<()> {
     session.regenerate()?;
     session.put(
         PENDING,
         PendingChallenge {
             user_id,
             credential_id,
+            remember,
             expires_at: Timestamp::from(laravel::now() + 5.minutes()),
         },
     );
@@ -71,7 +74,7 @@ pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Code>
         invalid!(code => "This code is invalid or has already been used.");
     }
 
-    sessions::finish(&auth, &session, user, inertia).await
+    sessions::finish(&auth, &session, user, challenge.remember, inertia).await
 }
 
 fn pending(session: &Session) -> Option<PendingChallenge> {

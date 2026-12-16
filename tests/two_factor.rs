@@ -90,9 +90,16 @@ async fn two_factor_password_login_preserves_the_intended_page_and_rejects_repla
         .post("/login")
         .with_cookies_from(&prior)
         .header("X-Inertia", "true")
-        .form([("email", user.email.as_str()), ("password", "password")])
+        .form([
+            ("email", user.email.as_str()),
+            ("password", "password"),
+            ("remember", "on"),
+        ])
         .await;
-    pending.assert_redirect_to(laravel::url::to(CHALLENGE)).assert_guest();
+    pending
+        .assert_redirect_to(laravel::url::to(CHALLENGE))
+        .assert_guest()
+        .assert_cookie_missing("remember_web");
     assert_eq!(User::find_or_fail(user.id).await?.last_signed_in_at, before);
     app.get("/user")
         .with_cookies_from(&pending)
@@ -121,6 +128,7 @@ async fn two_factor_password_login_preserves_the_intended_page_and_rejects_repla
         .await
         .assert_invalid(&["code"])
         .assert_session_missing_input("code")
+        .assert_cookie_missing("remember_web")
         .assert_guest();
     app.post(CHALLENGE)
         .with_cookies_from(&pending)
@@ -138,6 +146,7 @@ async fn two_factor_password_login_preserves_the_intended_page_and_rejects_repla
         .form([("code", current.as_str())])
         .await
         .assert_redirect_to(laravel::url::to("/settings"))
+        .assert_cookie_present("remember_web")
         .assert_authenticated_as(&user);
     assert!(User::find_or_fail(user.id).await?.last_signed_in_at > before);
 

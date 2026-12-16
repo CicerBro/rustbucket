@@ -11,6 +11,7 @@ import { AuthCard } from '@/components/auth-card';
 import { ButtonLink } from '@/components/button-link';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
@@ -22,6 +23,7 @@ export default function Login({ passkeys_enabled: passkeysEnabled }: { passkeys_
     const [supportsPasskeys, setSupportsPasskeys] = useState(false);
     const [usingPasskey, setUsingPasskey] = useState(false);
     const [passkeyError, setPasskeyError] = useState('');
+    const [remember, setRemember] = useState(true);
 
     useEffect(() => {
         setSupportsPasskeys(window.isSecureContext && browserSupportsWebAuthn());
@@ -36,7 +38,7 @@ export default function Login({ passkeys_enabled: passkeysEnabled }: { passkeys_
                 { method: 'POST' },
             );
             const credential = await startAuthentication({ optionsJSON: publicKey });
-            await requestJson('/login/passkey', { method: 'POST', body: { credential } });
+            await requestJson('/login/passkey', { method: 'POST', body: { credential, remember } });
             router.visit('/dashboard', { replace: true });
         } catch (error) {
             setPasskeyError(
@@ -63,7 +65,12 @@ export default function Login({ passkeys_enabled: passkeysEnabled }: { passkeys_
                     )
                 }
             >
-                <Form action="/login" method="post" resetOnSuccess={['password']}>
+                <Form
+                    action="/login"
+                    method="post"
+                    transform={(data) => ({ ...data, remember })}
+                    resetOnSuccess={['password']}
+                >
                     {({ errors, processing }) => (
                         <FieldGroup>
                             <Field data-invalid={Boolean(errors.email)}>
@@ -91,6 +98,15 @@ export default function Login({ passkeys_enabled: passkeysEnabled }: { passkeys_
                                     aria-invalid={Boolean(errors.password)}
                                 />
                                 {errors.password && <FieldError>{errors.password}</FieldError>}
+                            </Field>
+                            <Field orientation="horizontal">
+                                <Checkbox
+                                    id="remember"
+                                    checked={remember}
+                                    onCheckedChange={setRemember}
+                                    disabled={processing || usingPasskey}
+                                />
+                                <FieldLabel htmlFor="remember">Remember me</FieldLabel>
                             </Field>
                             <Button type="submit" size="lg" disabled={processing || usingPasskey} className="w-full">
                                 {processing ? <Spinner data-icon="inline-start" /> : <LogIn data-icon="inline-start" />}

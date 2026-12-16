@@ -21,6 +21,8 @@ pub struct Credentials {
     email: String,
     #[validate(required)]
     password: Password,
+    #[serde(default)]
+    remember: bool,
 }
 
 #[laravel::auth::page(login)]
@@ -35,7 +37,7 @@ pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Crede
     };
     let inertia = input.request().header("X-Inertia") == Some("true");
     if let Some(credential_id) = two_factor::active_id(user.id).await? {
-        two_factor_challenges::begin(&session, user.id, credential_id)?;
+        two_factor_challenges::begin(&session, user.id, credential_id, input.remember)?;
         let response = if inertia {
             Response::new(Redirect::to(two_factor_challenges::PATH))
         } else {
@@ -47,16 +49,17 @@ pub async fn store(auth: Auth<User>, session: Session, input: ValidRequest<Crede
         return Ok(response.with_header("cache-control", "no-store"));
     }
 
-    finish(&auth, &session, user, inertia).await
+    finish(&auth, &session, user, input.remember, inertia).await
 }
 
 pub(super) async fn finish(
     auth: &Auth<User>,
     session: &Session,
     user: User,
+    remember: bool,
     inertia: bool,
 ) -> laravel::Result<Response> {
-    auth.login(&user).await?;
+    auth.login(&user).remember(remember).await?;
     record_sign_in(session, &user).await;
 
     if inertia {

@@ -64,6 +64,8 @@ Set `APP_URL` to the canonical origin used for share links and WebAuthn. Passkey
 
 Enable two-factor authentication under Account settings. Scan the QR code with a TOTP authenticator, confirm the setup with its six-digit code, and save the single-use recovery codes. Password sign-in then asks for a current authenticator code or an unused recovery code. A registered passkey still signs you in directly.
 
+**Remember me** is checked by default for password and passkey sign-in. Uncheck it on shared devices. After sign-in succeeds, Laravel can restore your session for up to 400 days. Signing out revokes remembered logins across devices.
+
 ## Storage and deployment
 
 ### Docker Compose
@@ -91,7 +93,7 @@ The account quota includes stored files, active upload reservations and signed u
 
 Deleting an account disables sign-in, session access, API keys, upload links and public shares as soon as the deletion marker commits. The scheduler retries outstanding deletions every minute, prunes expired uploads every five minutes and reconciles unclaimed vault writes older than an hour on each hourly run. Large file selections disappear immediately and are removed from storage in batches. The dashboard shows pending file deletions, which count toward quota until removal succeeds. Keep the queue and scheduler running and monitor cleanup logs and free space in both storage locations.
 
-Build the distributable with `./scripts/build-release.sh`. It uses the minimal nightly toolchain with `trim-paths = "all"`, normalizes Laravel's embedded source paths in disposable dependency copies, and checks the binary before writing `target/release/rustbucket`. A direct `cargo build --release` can still embed Laravel 0.3.0's Cargo registry paths and overwrite that executable. Set `APP_ENV=production`, `APP_DEBUG=false`, a generated `APP_KEY`, and the HTTPS `APP_URL` for a deployment. Run `rustbucket migrate --force` before serving traffic. To serve the web interface, run `npm ci && npm run build` and deploy `public/` and `resources/views/` with the binary.
+Build the distributable with `./scripts/build-release.sh`. It uses the minimal nightly toolchain with `trim-paths = "all"`, normalizes Laravel's embedded source paths in disposable dependency copies, and checks the binary before writing `target/release/rustbucket`. A direct `cargo build --release` can still embed Laravel 0.4.0's Cargo registry paths and overwrite that executable. Set `APP_ENV=production`, `APP_DEBUG=false`, a generated `APP_KEY`, and the HTTPS `APP_URL` for a deployment. Run `rustbucket migrate --force` before serving traffic. To serve the web interface, run `npm ci && npm run build` and deploy `public/` and `resources/views/` with the binary.
 
 The default is `VAULT_STORAGE_DISK=local`. Unknown drivers, S3 on a local-only build and a missing `AWS_BUCKET` for S3 prevent startup. The stock Docker image uses local storage. To use S3-compatible object storage, build with `./scripts/build-release.sh --features s3` and set `VAULT_STORAGE_DISK=s3` along with the Laravel `AWS_*` settings in `.env.example`. Keep the bucket private so access remains governed by Rustbucket. Copy any existing vault objects while retaining their object paths before switching the disk. SQLite and the resumable staging directory still use local storage.
 

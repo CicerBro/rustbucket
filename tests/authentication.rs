@@ -57,19 +57,21 @@ async fn password_login_regenerates_the_session_and_logout_ends_it(app: Applicat
 
     app.post("/login")
         .with_cookies_from(&guest)
-        .json(json!({ "email": user.email, "password": "wrong" }))
+        .json(json!({ "email": user.email, "password": "wrong", "remember": true }))
         .await
         .assert_unprocessable()
+        .assert_cookie_missing("remember_web")
         .assert_guest();
     assert!(User::find_or_fail(user.id).await?.last_signed_in_at.is_none());
 
     let logged_in = app
         .post("/login")
         .with_cookies_from(&guest)
-        .json(json!({ "email": user.email.to_uppercase(), "password": "password" }))
+        .json(json!({ "email": user.email.to_uppercase(), "password": "password", "remember": false }))
         .await;
     logged_in
         .assert_ok()
+        .assert_cookie_missing("remember_web")
         .assert_authenticated_as(&user)
         .assert_json_path("id", user.id);
     assert!(logged_in.json().get("password").is_none());
@@ -94,6 +96,41 @@ async fn password_login_regenerates_the_session_and_logout_ends_it(app: Applicat
     app.get("/user")
         .with_cookies_from(&logged_in)
         .header("accept", "application/json")
+        .await
+        .assert_unauthorized();
+
+    Ok(())
+}
+
+#[laravel::test]
+async fn remembered_sign_in_restores_access_without_recent_confirmation_until_logout(
+    app: Application,
+) -> laravel::Result<()> {
+    let user = User::factory().create().await?;
+    let login = app
+        .post("/login")
+        .header("X-Inertia", "true")
+        .json(json!({ "email": user.email, "password": "password", "remember": true }))
+        .await;
+    login.assert_redirect().assert_authenticated_as(&user);
+    let cookie = login.cookie("remember_web").expect("remember cookie after sign-in");
+
+    let restored = app.get("/user").cookie("remember_web", &cookie).await;
+    restored.assert_ok().assert_json_path("id", user.id);
+    app.post("/user/two-factor-authentication")
+        .with_cookies_from(&restored)
+        .json(json!({}))
+        .await
+        .assert_status(423);
+
+    app.post("/logout")
+        .with_cookies_from(&login)
+        .await
+        .assert_no_content()
+        .assert_cookie_expired("remember_web");
+    app.get("/user")
+        .cookie("remember_web", cookie)
+        .header("Accept", "application/json")
         .await
         .assert_unauthorized();
 
@@ -319,9 +356,12 @@ async fn account_can_register_a_passkey_and_sign_in_without_a_password(app: Appl
     let signed_in = app
         .post("/login/passkey")
         .with_cookies_from(&sign_in)
-        .json(json!({ "credential": assertion }))
+        .json(json!({ "credential": assertion, "remember": true }))
         .await;
-    signed_in.assert_ok().assert_authenticated_as(&user);
+    signed_in
+        .assert_ok()
+        .assert_authenticated_as(&user)
+        .assert_cookie_present("remember_web");
     assert!(
         User::find_or_fail(user.id)
             .await?
@@ -397,6 +437,9 @@ async fn login(app: &Application, user: &User) -> TestResponse {
         .post("/login")
         .json(json!({ "email": user.email, "password": "password" }))
         .await;
-    response.assert_ok().assert_authenticated_as(user);
+    response
+        .assert_ok()
+        .assert_authenticated_as(user)
+        .assert_cookie_missing("remember_web");
     response
 }

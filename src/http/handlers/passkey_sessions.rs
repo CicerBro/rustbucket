@@ -15,6 +15,8 @@ use crate::support::passkeys::{Ceremony, digest};
 pub struct Assertion {
     #[validate(required)]
     credential: Value,
+    #[serde(default)]
+    remember: bool,
 }
 
 pub async fn create(session: Session) -> laravel::Result<Response> {
@@ -63,9 +65,7 @@ pub async fn store(auth: Auth<User>, session: Session, Valid(input): Valid<Asser
         return Err(invalid_assertion());
     }
 
-    auth.login(&user).await?;
-    sessions::record_sign_in(&session, &user).await;
-    Ok(Json(user).with_header("cache-control", "no-store"))
+    sessions::finish(&auth, &session, user, input.remember, false).await
 }
 
 fn invalid_assertion() -> laravel::Error {

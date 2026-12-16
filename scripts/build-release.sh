@@ -36,17 +36,17 @@ patch_registry_source() {
     export CARGO_HOME="$stage/cargo-home" CARGO_TARGET_DIR="$stage/target" CARGO_BUILD_BUILD_DIR="$stage/target"
     cargo metadata --locked --format-version 1 > /dev/null
 
-    # Laravel 0.3.0 stores these paths as literals that trim-paths cannot remap.
+    # Laravel 0.4.0 stores these paths as literals that trim-paths cannot remap.
     # Work on disposable registry copies and leave the installed crates intact.
     for file in "$CARGO_HOME"/registry/src/*/laravel-rust-macros-*/src/embed.rs; do
         patch_registry_source "$file" \
             '    let directory = path_string(&directory)?;' \
             '    let directory = format!("/cargo/embedded/{relative}");'
     done
-    for file in "$CARGO_HOME"/registry/src/*/laravel-rust-http-*/src/errors/page.rs; do
+    for file in "$CARGO_HOME"/registry/src/*/laravel-rust-core-*/src/error.rs; do
         patch_registry_source "$file" \
-            '            Path::new(env!("CARGO_MANIFEST_DIR"))' \
-            '            Path::new("/cargo/laravel-rust-http")'
+            '        let core_manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));' \
+            '        let core_manifest = std::path::Path::new("/cargo/laravel-rust-core");'
     done
 
     cargo build --locked --release --bin rustbucket "$@"
