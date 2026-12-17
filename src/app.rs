@@ -3,7 +3,7 @@ use laravel::http::middleware::TrimStrings;
 use laravel::{Application, inertia};
 
 use crate::http::guards::ActiveUsers;
-use crate::http::middleware::HandleInertiaRequests;
+use crate::http::middleware::{HandleInertiaRequests, relative_redirects};
 use crate::routes;
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -43,6 +43,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, _| {
             middleware.replace(TrimStrings::except(["content"]));
             middleware.web(|web| {
+                web.append(relative_redirects);
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })

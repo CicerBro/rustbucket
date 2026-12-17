@@ -77,6 +77,25 @@ async fn enrollment_requires_recent_authentication_and_a_code_before_protecting_
 }
 
 #[laravel::test]
+async fn two_factor_login_redirects_relative_to_the_browser_origin(app: Application) -> laravel::Result<()> {
+    at(&app, START);
+    let user = User::factory().create().await?;
+    let (totp, _) = enroll(&app, &user).await;
+    let pending = password_step(&app, &user).await;
+    at(&app, START + 60);
+    let code = generate(&totp, START + 60);
+    app.post(CHALLENGE)
+        .with_cookies_from(&pending)
+        .header("X-Inertia", "true")
+        .form([("code", code.as_str())])
+        .await
+        .assert_redirect()
+        .assert_header("location", "/dashboard")
+        .assert_authenticated_as(&user);
+    Ok(())
+}
+
+#[laravel::test]
 async fn two_factor_password_login_preserves_the_intended_page_and_rejects_replayed_codes(
     app: Application,
 ) -> laravel::Result<()> {
@@ -84,8 +103,8 @@ async fn two_factor_password_login_preserves_the_intended_page_and_rejects_repla
     let user = User::factory().create().await?;
     let (totp, _) = enroll(&app, &user).await;
     let before = User::find_or_fail(user.id).await?.last_signed_in_at;
-    let prior = app.get("/settings").await;
-    prior.assert_redirect_to(laravel::url::to("/login"));
+    let prior = app.get("/settings?tab=security").await;
+    prior.assert_redirect().assert_header("location", "/login");
     let pending = app
         .post("/login")
         .with_cookies_from(&prior)
@@ -145,7 +164,8 @@ async fn two_factor_password_login_preserves_the_intended_page_and_rejects_repla
         .header("X-Inertia", "true")
         .form([("code", current.as_str())])
         .await
-        .assert_redirect_to(laravel::url::to("/settings"))
+        .assert_redirect()
+        .assert_header("location", "/settings?tab=security")
         .assert_cookie_present("remember_web")
         .assert_authenticated_as(&user);
     assert!(User::find_or_fail(user.id).await?.last_signed_in_at > before);
